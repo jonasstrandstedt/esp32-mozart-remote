@@ -16,7 +16,7 @@ It must be the *Touch* version; the ESP32-C6-LCD-1.47 has no touch panel and won
 | Product | Status |
 |---|---|
 | Beoconnect Core | Tested |
-| Beosound A5 | Found by the remote, but controlling it is not confirmed |
+| Beosound A5 | Tested |
 | Beosound 2 (3rd gen), Beosound A9 (5th gen), Beosound Balance, Beosound Emerge, Beosound Level, Beosound Theatre, Beolab 8, Beolab 28 | Same platform, so they should work, but not tested |
 
 Older products (ASE platform, about 2014-2020) use another API and don't work.
@@ -115,5 +115,10 @@ The moving bars are only decoration, as the product doesn't send any sound data.
 | `main/board.c` | Pins, display, touch, accelerometer, backlight |
 | `components/esp_lcd_jd9853` | Waveshare's display driver (Apache-2.0) |
 
-The text font is Montserrat (OFL), converted with `lv_font_conv` to include å, ä, ö and other
-Latin letters.
+## License
+
+[MIT](LICENSE), except for two parts made by others:
+
+- `components/esp_lcd_jd9853`, the display driver from Waveshare's demo: Apache License 2.0.
+- `main/fonts`, converted from Montserrat with `lv_font_conv` to include å, ä, ö and other Latin
+  letters: SIL Open Font License 1.1.
