@@ -718,7 +718,7 @@ static void draw_invite(void *obj, int32_t t)
 {
     int swell = lv_trigo_sin(t * 180 / 1000); // 0 up to 32767 and back
     for (int i = 0; i < INVITE_BARS; i++) {
-        int wave = (lv_trigo_sin((t * 1440 / 1000 + 360 * 4 - i * 50) % 360) + 32768) / 2;
+        int wave = (lv_trigo_sin((t * UI_INVITE_MS / 3500 + 360 * 4 - i * 50) % 360) + 32768) / 2;
         int height = 6 + ((INVITE_HEIGHT - 6) * (swell >> 7) >> 8) * (wave >> 7) / 256;
         lv_obj_set_size(lv_obj_get_child(obj, i), INVITE_PITCH - 6, height);
         lv_obj_align(lv_obj_get_child(obj, i), LV_ALIGN_CENTER, (2 * i - INVITE_BARS + 1) * INVITE_PITCH / 2, -14);

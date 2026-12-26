@@ -26,7 +26,7 @@ void ui_show_device_search(void);
 void ui_show_devices(const device_t *list, int count, const char *current);
 
 // The dark screen: a short animation that invites to play something, and what to do on waking up.
-#define UI_INVITE_MS 5000
+#define UI_INVITE_MS 8000
 void ui_show_invite(void);
 void ui_woke(void);
 
