@@ -326,19 +326,26 @@ int main(int argc, char **argv)
             run(1500); // the Core's level (40) comes back
         }
         expect_page("still on player", 1);
-        run(4 * 60 * 1000);
-        expect_page("paused 4 minutes: stays", 1);
-        run(70 * 1000);
-        expect_page("paused 5 minutes: presets", 2);
+        ui_show_invite();
+        run(2000);
+        snprintf(name, sizeof name, "A-invite-%s", kind);
+        save(out, name);
+        run(UI_INVITE_MS);
+        expect_page("invite ends by itself", 1);
+        ui_show_invite();
+        run(1000);
+        ui_woke();
+        lv_refr_now(NULL);
+        expect_page("woken during invite, paused: presets", 2);
         p.playing = true;
         ui_show_player(&p);
         expect_page("music starts: back to player", 1);
-        run(6 * 60 * 1000);
-        expect_page("playing 6 minutes: stays", 1);
+        ui_woke();
+        expect_page("woken while playing: stays", 1);
         p.playing = false;
         ui_show_player(&p);
-        run(5 * 60 * 1000 + 1000);
-        expect_page("paused again: presets", 2);
+        ui_woke();
+        expect_page("woken while paused: presets", 2);
         drag(20, 80, w - 20, 80);
         expect_page("swipe away", 1);
         drag(w - 20, 80, 20, 80);

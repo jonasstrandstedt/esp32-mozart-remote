@@ -27,8 +27,11 @@ LV_FONT_DECLARE(font_text_22);
 #define VOLUME_HOLD_MS 1200        // ignore the Core's echo this long after a drag
 #define VOLUME_POPUP_MS 700        // the big number stays this long after a drag
 #define TOAST_MS 2500
-#define OFFER_PRESETS_MS (5 * 60 * 1000) // paused and untouched this long: show the presets
 #define HOLD_MS 700 // on the song: choose a device
+
+#define INVITE_BARS 7
+#define INVITE_PITCH 16
+#define INVITE_HEIGHT 80
 
 #define VIS_BARS 8
 #define VIS_PITCH 8
@@ -55,6 +58,7 @@ static lv_obj_t *preset_buttons[PRESET_COUNT], *preset_labels[PRESET_COUNT];
 static lv_obj_t *dots[PAGE_COUNT];
 static lv_obj_t *overlay, *toast;
 static lv_obj_t *status_label, *hint_label; // in the overlay, or NULL
+static lv_obj_t *invite;                    // shown now and then while asleep, or NULL
 static lv_obj_t *picker;                    // the list of devices, or NULL
 static device_t devices[DEVICES_MAX];
 #define PICKER_AGAIN -1
@@ -68,7 +72,6 @@ static struct {
 } vol;
 
 static enum { GESTURE_NONE, GESTURE_VOLUME, GESTURE_SWIPE } gesture; // of the latest touch
-static uint32_t last_playing;
 static bool presets_offered;   // the presets page was opened by itself, not by a swipe
 static bool moved;             // too far for a tap
 static uint32_t last_contact;  // when a finger was last seen swiping or dragging
@@ -201,12 +204,12 @@ static void show_page(int new_page)
         lv_obj_set_style_bg_color(dots[i], i == page ? WHITE : lv_color_hex(0x505050), 0);
 }
 
-static void go_to_page(int new_page)
+static void go_to_page(int new_page, lv_anim_enable_t animate)
 {
     presets_offered = false;
     if (new_page == page) return;
     show_page(new_page);
-    lv_obj_scroll_to_x(pages, page * lv_obj_get_width(pages), LV_ANIM_ON);
+    lv_obj_scroll_to_x(pages, page * lv_obj_get_width(pages), animate);
 }
 
 // A touch is a tap, a volume drag or a swipe; the first clear movement decides, and it stays that
@@ -236,7 +239,7 @@ static void on_touch(lv_event_t *e)
         if (gesture == GESTURE_NONE) {
             if (LV_ABS(right) >= SWIPE_START && LV_ABS(right) > LV_ABS(up)) {
                 gesture = GESTURE_SWIPE;
-                go_to_page(LV_CLAMP(0, page + (right > 0 ? -1 : 1), PAGE_COUNT - 1));
+                go_to_page(LV_CLAMP(0, page + (right > 0 ? -1 : 1), PAGE_COUNT - 1), LV_ANIM_ON);
             } else if (page != PAGE_PRESETS && LV_ABS(up) >= DRAG_START && LV_ABS(up) > 2 * LV_ABS(right)) {
                 gesture = GESTURE_VOLUME;
                 vol.start = point; // start from here, so the volume doesn't jump
@@ -272,24 +275,10 @@ static void on_touch(lv_event_t *e)
     }
 }
 
-static bool has_presets(void)
-{
-    for (int i = 0; i < PRESET_COUNT; i++)
-        if (shown.presets[i][0]) return true;
-    return false;
-}
-
 static void on_tick(lv_timer_t *t)
 {
     (void)t;
-    if (shown.playing) last_playing = lv_tick_get();
     if (vol.pressed) return;
-    // Paused for a while: the next thing wanted is probably something to start.
-    if (page != PAGE_PRESETS && !overlay && !picker && lv_tick_elaps(last_playing) >= OFFER_PRESETS_MS &&
-        lv_display_get_inactive_time(NULL) >= OFFER_PRESETS_MS && has_presets()) {
-        go_to_page(PAGE_PRESETS);
-        presets_offered = true;
-    }
     if (lv_tick_elaps(vol.released) >= VOLUME_POPUP_MS) lv_obj_add_flag(volume_popup, LV_OBJ_FLAG_HIDDEN);
     if (vol.holding && lv_tick_elaps(vol.released) >= VOLUME_HOLD_MS) {
         vol.holding = false;
@@ -495,7 +484,7 @@ void ui_show_player(const player_t *p)
         overlay = status_label = NULL;
     }
     shown = *p;
-    if (presets_offered && p->playing) go_to_page(PAGE_PLAYER);
+    if (presets_offered && p->playing) go_to_page(PAGE_PLAYER, LV_ANIM_ON);
 
     set_text(source_label, p->muted ? "Muted" : p->source);
     set_text(title_label, p->title[0] ? p->title : "Nothing playing");
@@ -703,4 +692,70 @@ void ui_toast(const char *value)
 
     toast_timer = lv_timer_create(hide_toast, TOAST_MS, NULL);
     lv_timer_set_repeat_count(toast_timer, 1);
+}
+
+/* ---------- asleep ---------- */
+
+static bool has_presets(void)
+{
+    for (int i = 0; i < PRESET_COUNT; i++)
+        if (shown.presets[i][0]) return true;
+    return false;
+}
+
+void ui_woke(void)
+{
+    if (invite) lv_obj_delete(invite); // also ends its animation
+    invite = NULL;
+    // With nothing playing, the next thing wanted is probably something to start.
+    if (shown.playing || overlay || picker || !has_presets()) return;
+    go_to_page(PAGE_PRESETS, LV_ANIM_OFF);
+    presets_offered = true;
+}
+
+// A wave through the bars that swells and sinks once. t runs from 0 to 1000.
+static void draw_invite(void *obj, int32_t t)
+{
+    int swell = lv_trigo_sin(t * 180 / 1000); // 0 up to 32767 and back
+    for (int i = 0; i < INVITE_BARS; i++) {
+        int wave = (lv_trigo_sin((t * 1440 / 1000 + 360 * 4 - i * 50) % 360) + 32768) / 2;
+        int height = 6 + ((INVITE_HEIGHT - 6) * (swell >> 7) >> 8) * (wave >> 7) / 256;
+        lv_obj_set_size(lv_obj_get_child(obj, i), INVITE_PITCH - 6, height);
+        lv_obj_align(lv_obj_get_child(obj, i), LV_ALIGN_CENTER, (2 * i - INVITE_BARS + 1) * INVITE_PITCH / 2, -14);
+    }
+    lv_obj_set_style_opa(obj, LV_MIN(swell >> 6, 255), 0);
+}
+
+static void end_invite(lv_anim_t *a)
+{
+    (void)a;
+    lv_obj_delete_async(invite);
+    invite = NULL;
+}
+
+void ui_show_invite(void)
+{
+    if (invite) return;
+    invite = plain(lv_layer_top(), 0, 0, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(invite, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(invite, LV_OPA_COVER, 0);
+    lv_obj_t *group = plain(invite, 0, 0, LV_PCT(100), LV_PCT(100));
+    for (int i = 0; i < INVITE_BARS; i++) {
+        lv_obj_t *bar = plain(group, 0, 0, 0, 0);
+        lv_obj_set_style_radius(bar, 4, 0);
+        lv_obj_set_style_bg_color(bar, ACCENT, 0);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    }
+    lv_obj_t *label = text(group, &font_text_18, WHITE);
+    lv_label_set_text(label, "Some music?");
+    lv_obj_align(label, LV_ALIGN_CENTER, 0, 54);
+
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, group);
+    lv_anim_set_exec_cb(&a, draw_invite);
+    lv_anim_set_values(&a, 0, 1000);
+    lv_anim_set_duration(&a, UI_INVITE_MS);
+    lv_anim_set_completed_cb(&a, end_invite);
+    lv_anim_start(&a);
 }

@@ -16,8 +16,9 @@ It talks straight to the product, here called the Core (Mozart API), so BeoNet d
   turns the wrong way, swap or negate `ACCEL_RIGHT` / `ACCEL_UP` in `main/board.c`.
 - After a minute the screen dims, and after two it goes dark. Lifting the remote brightens it. A touch
   while dimmed works as usual; in the dark it only wakes the screen.
-- When the music has been paused and the remote untouched for five minutes, the presets show, ready
-  for an easy start. The player comes back when music plays.
+- Woken from the dark with nothing playing, it shows the presets, ready for an easy start. The player
+  comes back when music plays.
+- In the dark with nothing playing, a faint animation shows every other minute.
 
 ## Setup
 

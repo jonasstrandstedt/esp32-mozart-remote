@@ -17,6 +17,8 @@
 #define DIMMED 5
 #define DIM_AFTER_MS 60000
 #define DARK_AFTER_MS 120000
+#define INVITE_EVERY_MS 120000
+#define INVITE_LIGHT 20
 #define HICCUP_MS 6000
 #define HINT_AFTER_MS 10000 // what to do if searching takes this long
 #define TURN_CHECK_MS 100
@@ -26,8 +28,9 @@
 // Guarded by the LVGL lock, like the UI itself.
 static player_t player;
 static bool connected, was_connected;
-static uint32_t lost_at, moved_at;
+static uint32_t lost_at, moved_at, invited_at;
 static lv_obj_t *dark_shield;
+static bool inviting;
 
 static void show_status(const char *text)
 {
@@ -130,6 +133,23 @@ static void on_dark_touch(lv_event_t *e)
     dark_shield = NULL;
 }
 
+// In the dark with nothing playing: a short, faint animation every now and then.
+static void invite(void)
+{
+    uint32_t t = lv_tick_elaps(invited_at);
+    if (t >= INVITE_EVERY_MS && connected && !player.playing) {
+        invited_at = lv_tick_get();
+        t = 0;
+        inviting = true;
+        ui_show_invite();
+        ESP_LOGI("light", "invite");
+    }
+    if (!inviting) return;
+    inviting = t < UI_INVITE_MS;
+    int fade = LV_MIN(t, UI_INVITE_MS - LV_MIN(t, UI_INVITE_MS)); // up from 0 and back
+    board_backlight(LV_MIN(fade * INVITE_LIGHT / 1000, INVITE_LIGHT));
+}
+
 // Dims when unused, then goes dark. Lifting the remote or touching it brightens it again.
 // A touch while dimmed also works as usual, but in the dark, when no button can be seen, it only
 // wakes: a shield over everything takes that one touch.
@@ -138,8 +158,16 @@ static void light_timer(lv_timer_t *t)
     static enum { LIT, DIM, DARK } light;
     uint32_t idle = LV_MIN(lv_display_get_inactive_time(NULL), lv_tick_elaps(moved_at));
     int wanted = idle >= DARK_AFTER_MS ? DARK : idle >= DIM_AFTER_MS ? DIM : LIT;
-    if (wanted == light) return;
-    if (light == DARK) ESP_LOGI("light", "woken by %s", lv_tick_elaps(moved_at) < 1000 ? "motion" : "touch");
+    if (wanted == light) {
+        if (light == DARK) invite();
+        return;
+    }
+    if (light == DARK) {
+        ESP_LOGI("light", "woken by %s", lv_tick_elaps(moved_at) < 1000 ? "motion" : "touch");
+        ui_woke();
+        inviting = false;
+    }
+    invited_at = lv_tick_get();
     if (wanted == DARK) ESP_LOGI("light", "dark");
     light = wanted;
     board_backlight(light == DARK ? 0 : light == DIM ? DIMMED : BRIGHT);
