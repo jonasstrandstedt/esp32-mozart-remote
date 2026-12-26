@@ -4,6 +4,9 @@
  * SPDX-FileCopyrightText: 2022-2023 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * From Waveshare's demo for the ESP32-C6-Touch-LCD-1.47. Modified for Beomote in 2026: removed a
+ * commented-out table of init commands.
  */
 
 #include <stdlib.h>

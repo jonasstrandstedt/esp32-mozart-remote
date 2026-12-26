@@ -119,6 +119,6 @@ The moving bars are only decoration, as the product doesn't send any sound data.
 
 [MIT](LICENSE), except for two parts made by others:
 
-- `components/esp_lcd_jd9853`, the display driver from Waveshare's demo: Apache License 2.0.
+- `components/esp_lcd_jd9853`, the display driver from Waveshare's demo: [Apache License 2.0](components/esp_lcd_jd9853/LICENSE).
 - `main/fonts`, converted from Montserrat with `lv_font_conv` to include å, ä, ö and other Latin
-  letters: SIL Open Font License 1.1.
+  letters: [SIL Open Font License 1.1](main/fonts/OFL.txt).
