@@ -1,42 +1,100 @@
 # Beomote
 
-A small touch remote for B&O Mozart products such as the Beoconnect Core, on a Waveshare ESP32-C6-Touch-LCD-1.47.
-It talks straight to the product, here called the Core (Mozart API), so BeoNet doesn't need to be running.
+A small touch remote for Bang & Olufsen speakers and streamers, running on a cheap ESP32 board with a
+1.47" screen. It shows what is playing and controls playback, volume and presets. It talks directly
+to the product over your own network: no cloud, no account and no server.
 
-- **Player page (the first one shown):** source, title, artist, progress, play/pause and next. Long
-  titles scroll by. The moving bars are only decoration; the Core doesn't send sound data.
-- **Swipe right:** a page with large previous, play/pause and next buttons.
-- **Volume:** drag up or down anywhere on those two pages, also on the buttons. It moves relative to your
-  finger, so a touch never jumps to a loud level. The level is only shown while you
-  drag. If the Core is muted, the player says so, and changing the volume unmutes it.
-- **Swipe left:** the Core's four presets.
-- **Hold a finger on the song** (or on the searching screen) to choose another device.
-- One swipe turns one page, however far or fast.
-- **Portrait or landscape:** the picture turns with the remote; lying flat keeps the last one. If it
-  turns the wrong way, swap or negate `ACCEL_RIGHT` / `ACCEL_UP` in `main/board.c`.
-- After a minute the screen dims, and after two it goes dark, unless music is playing. Lifting the remote brightens it. A touch
-  while dimmed works as usual; in the dark it only wakes the screen.
-- Woken from the dark with nothing playing, it shows the presets, ready for an easy start. The player
-  comes back when music plays.
-- In the dark with nothing playing, a faint animation shows every other minute.
+This is a hobby project, not made or endorsed by Bang & Olufsen.
 
-## Setup
+## What you need
 
-With no Wi-Fi saved, the remote opens its own network and shows a QR code. Scan it with a phone and
-choose your Wi-Fi (2.4 GHz). To change Wi-Fi later, hold BOOT for 3 seconds while it is running.
+**The board:** [Waveshare ESP32-C6-Touch-LCD-1.47](https://www.waveshare.com/esp32-c6-touch-lcd-1.47.htm).
+It must be the *Touch* version; the ESP32-C6-LCD-1.47 has no touch panel and won't work.
 
-Products are found with mDNS (`_beocore._tcp`). If there are several, the remote asks which one to
-control the first time and remembers it by host name, so a new IP address is fine.
-The remote and the Core must be on the same network.
+**A B&O product on the Mozart platform**, which B&O introduced in 2020:
 
-## Build and flash
+| Product | Status |
+|---|---|
+| Beoconnect Core | Tested |
+| Beosound A5 | Found by the remote, but controlling it is not confirmed |
+| Beosound 2 (3rd gen), Beosound A9 (5th gen), Beosound Balance, Beosound Emerge, Beosound Level, Beosound Theatre, Beolab 8, Beolab 28 | Same platform, so they should work, but not tested |
 
-ESP-IDF 5.5, installed with Python 3.13 (Arch's own Python is newer, so put 3.13 first in PATH).
-Your user must be in the `uucp` group. Keep the build folder outside Dropbox:
+Older products (ASE platform, about 2014-2020) use another API and don't work.
 
+**A 2.4 GHz Wi-Fi network** that the product is also on, and **a USB-C cable** for installing and power.
+
+## Getting started
+
+### 1. Install the tools
+
+You need [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c6/get-started/) 5.5:
+
+    git clone -b v5.5.5 --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf
+    ~/esp/esp-idf/install.sh esp32c6
+
+ESP-IDF 5.5 doesn't work with Python 3.14. If that is what your system has (Arch, for example), put
+an older one first in PATH, both when installing and before every build. With
+[uv](https://docs.astral.sh/uv/):
+
+    uv python install 3.13
     export PATH="$(dirname $(uv python find 3.13)):$PATH"
+
+On Linux your user must be allowed to use the serial port: join the group `uucp` (Arch) or `dialout`
+(Debian, Ubuntu), then log out and in again.
+
+### 2. Build and install
+
+Connect the board with USB and run this in the project folder:
+
     . ~/esp/esp-idf/export.sh
-    idf.py -B ~/.cache/beomote/build -p /dev/ttyACM0 flash monitor
+    idf.py -p /dev/ttyACM0 flash
+
+This replaces whatever is on the board. If the board isn't found, hold BOOT while plugging it in.
+Later updates can use `app-flash` instead of `flash`. Both keep the Wi-Fi and other choices.
+If the project is in a synced folder such as Dropbox, keep the build elsewhere with
+`-B ~/.cache/beomote/build`.
+
+### 3. Connect it to your Wi-Fi
+
+The remote shows a QR code. Scan it with a phone to join the remote's own network, and choose your
+Wi-Fi on the page that opens (or open 192.168.4.1).
+
+### 4. Choose a product
+
+With a single product on the network the remote just uses it. With several it asks once and remembers.
+
+## Using it
+
+There are three pages. One swipe turns one page, however far or fast.
+
+| Page | |
+|---|---|
+| Left | Large previous, play/pause and next |
+| Middle (shown first) | Song, artist, source and progress, with play/pause and next |
+| Right | The product's four presets |
+
+- **Volume:** drag up or down on the left or middle page, also on the buttons. It moves relative to
+  your finger, so a touch never jumps to a loud level. If the product is muted, the middle page says
+  so, and changing the volume unmutes it.
+- **Change product or accent color:** hold a finger on the song for a second. Tap the current product
+  (the one with a dot) to close the list.
+- **Portrait or landscape:** the picture turns with the remote; lying flat keeps the last one.
+- **Change Wi-Fi:** hold the BOOT button for 3 seconds while it is running.
+
+The screen dims after a minute. With nothing playing it goes dark after two, and then shows a faint
+animation every other minute. Lift or touch the remote to wake it; if there is still nothing playing it
+opens the presets, and the middle page comes back when music starts.
+
+The moving bars are only decoration, as the product doesn't send any sound data.
+
+## If something doesn't work
+
+- **"Searching…" doesn't go away:** check that the product is on and on the same network as the
+  remote. Guest networks and "client isolation" keep them apart. The remote uses mDNS
+  (`_beocore._tcp`), HTTP on port 80 and WebSocket on port 9339.
+- **It loses the connection:** the latest problems are kept on the remote and written to its log at
+  every start, with cause and signal strength: `idf.py -p /dev/ttyACM0 monitor`.
+- **The picture turns the wrong way:** swap or negate `ACCEL_RIGHT` / `ACCEL_UP` in `main/board.c`.
 
 ## Preview on a PC
 
@@ -49,8 +107,8 @@ Your user must be in the `uucp` group. Keep the build folder outside Dropbox:
 
 | File | What |
 |---|---|
-| `main/core.c` | Finding the Core, notifications (WebSocket), commands (HTTP) |
-| `main/player.c` | Reads the Core's JSON into `player_t` |
+| `main/core.c` | Finding the product, notifications (WebSocket), commands (HTTP) |
+| `main/player.c` | Reads the product's JSON into `player_t` |
 | `main/ui.c` | The screens (LVGL) |
 | `main/wifi.c`, `main/portal.c` | Joining Wi-Fi; the setup page |
 | `main/history.c` | The latest connection problems, kept in flash and logged at start |

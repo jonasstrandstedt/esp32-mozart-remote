@@ -8,6 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "history.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 #include "player.h"
 #include "ui.h"
@@ -207,6 +208,24 @@ static void turn_timer(lv_timer_t *t)
     ui_set_landscape(turns & 1);
 }
 
+static void save_accent(int index)
+{
+    nvs_handle_t nvs;
+    if (nvs_open("ui", NVS_READWRITE, &nvs) != ESP_OK) return;
+    nvs_set_u8(nvs, "accent", index);
+    nvs_commit(nvs);
+    nvs_close(nvs);
+}
+
+static void load_accent(void)
+{
+    nvs_handle_t nvs;
+    uint8_t index;
+    if (nvs_open("ui", NVS_READONLY, &nvs) != ESP_OK) return;
+    if (nvs_get_u8(nvs, "accent", &index) == ESP_OK) ui_set_accent(index);
+    nvs_close(nvs);
+}
+
 void app_main(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -220,7 +239,8 @@ void app_main(void)
     board_init();
     lvgl_port_lock(0);
     ui_init(&(ui_actions_t){core_play, core_skip, core_volume, core_mute, core_preset,
-                              find_devices, choose_device});
+                              find_devices, choose_device, save_accent});
+    load_accent();
     ui_show_status("Searching…", "");
     lvgl_port_unlock();
     board_backlight(BRIGHT);

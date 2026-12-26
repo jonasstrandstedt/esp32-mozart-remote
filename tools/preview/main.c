@@ -72,6 +72,7 @@ static void a_mute(bool v) { note("mute", v); }
 static void a_preset(int v) { note("preset", v); }
 static void a_find(void) { note("find", 1); }
 static void a_choose(const device_t *d) { note("choose", d->host[0]); }
+static void a_accent(int i) { note("accent", i); }
 static void expect(const char *step, const char *want)
 {
     bool ok = !strcmp(log_text, want);
@@ -134,7 +135,7 @@ int main(int argc, char **argv)
     lv_indev_set_read_cb(in, read_touch);
     lv_timer_set_period(lv_indev_get_read_timer(in), 15); // as in main/board.c
 
-    ui_init(&(ui_actions_t){a_play, a_skip, a_volume, a_mute, a_preset, a_find, a_choose});
+    ui_init(&(ui_actions_t){a_play, a_skip, a_volume, a_mute, a_preset, a_find, a_choose, a_accent});
     ui_show_setup("Beomote", "k7wm3xpa");
     save(out, "1-setup");
     ui_show_status("Searching…", "");
@@ -273,7 +274,7 @@ int main(int argc, char **argv)
         snprintf(name, sizeof name, "9-devices-%s", kind);
         save(out, name);
         ui_show_player(&p); // updates keep coming; the list stays
-        drag(w / 2, landscape ? 58 : 130, w / 2, landscape ? 58 : 130);
+        drag(w / 2, landscape ? 37 : 93, w / 2, landscape ? 37 : 93);
         expect("choose first device", "choose=97 ");
         ui_show_devices(list, 2, ""); // first start: must choose
         run(50);
@@ -281,8 +282,24 @@ int main(int argc, char **argv)
         expect("search again", "find=1 ");
         ui_show_devices(list, 2, "b");
         run(50);
-        drag(w / 2, landscape ? 116 : 188, w / 2, landscape ? 116 : 188);
+        drag(w / 2, landscape ? 93 : 149, w / 2, landscape ? 93 : 149);
         expect("current device closes list", "choose=98 ");
+        ui_show_device_search();
+        ui_show_devices(list, 2, "b");
+        run(50);
+        int blue_x = landscape ? 232 : 86, blue_y = landscape ? 142 : 234;
+        drag(blue_x, blue_y, blue_x, blue_y);
+        expect("choose blue", "accent=4 ");
+        snprintf(name, sizeof name, "B-blue-%s", kind);
+        save(out, name);
+        drag(w / 2, landscape ? 93 : 149, w / 2, landscape ? 93 : 149);
+        expect("the list stayed open", "choose=98 ");
+        snprintf(name, sizeof name, "C-blue-%s", kind);
+        save(out, name);
+        uint16_t c = fb[(play_y - 30) * w + play_x];
+        printf("%s play button is blue\n", c == lv_color_to_u16(lv_color_hex(0x62B6FF)) ? "ok  " : "FAIL");
+        if (c != lv_color_to_u16(lv_color_hex(0x62B6FF))) return 1;
+        ui_set_accent(0);
         drag(play_x, play_y, play_x, play_y);
         expect("play works after closing", "play=1 ");
         ui_show_player(&p);

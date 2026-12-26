@@ -12,7 +12,11 @@ LV_FONT_DECLARE(font_text_22);
 #define WHITE lv_color_white()
 #define GREY lv_color_hex(0x9A9A9A)
 #define DARK lv_color_hex(0x262626)
-#define ACCENT lv_color_hex(0xFFA53D)   // amber
+
+// Light enough for the black play icon. The first is the default; the number is saved, so add new
+// ones at the end.
+static const uint32_t ACCENTS[] = {0xFFA53D, 0xFF7A66, 0xFF86BC, 0xB9A0FF, 0x62B6FF, 0x5FD38D};
+#define ACCENT_COUNT (int)(sizeof ACCENTS / sizeof *ACCENTS)
 
 #define SHORT 172 // the screen's short and long side
 #define LONG 320
@@ -41,6 +45,8 @@ LV_FONT_DECLARE(font_text_22);
 #define VIS_MS 50
 
 static ui_actions_t act;
+static lv_style_t accent_style, accent_pressed_style;
+static int accent;
 static player_t shown;
 
 static bool landscape;
@@ -138,6 +144,39 @@ static lv_obj_t *dot(lv_obj_t *parent, lv_color_t color)
     lv_obj_set_style_bg_color(obj, color, 0);
     lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
     return obj;
+}
+
+// Gives an object the accent color, which follows when another one is chosen.
+static lv_obj_t *tint(lv_obj_t *obj, lv_style_selector_t selector)
+{
+    lv_obj_remove_local_style_prop(obj, LV_STYLE_BG_COLOR, selector); // these would win
+    lv_obj_remove_local_style_prop(obj, LV_STYLE_TEXT_COLOR, selector);
+    lv_obj_add_style(obj, &accent_style, selector);
+    return obj;
+}
+
+static lv_obj_t *tint_button(lv_obj_t *btn)
+{
+    tint(btn, 0);
+    lv_obj_remove_local_style_prop(btn, LV_STYLE_BG_COLOR, LV_STATE_PRESSED);
+    lv_obj_add_style(btn, &accent_pressed_style, LV_STATE_PRESSED);
+    return btn;
+}
+
+static void set_accent(int index)
+{
+    accent = index;
+    lv_color_t color = lv_color_hex(ACCENTS[index]);
+    lv_style_set_bg_color(&accent_style, color);
+    lv_style_set_text_color(&accent_style, color);
+    lv_style_set_arc_color(&accent_style, color);
+    lv_style_set_bg_color(&accent_pressed_style, lv_color_mix(GREY, color, LV_OPA_50));
+    lv_obj_report_style_change(NULL);
+}
+
+void ui_set_accent(int index)
+{
+    if (index >= 0 && index < ACCENT_COUNT) set_accent(index);
 }
 
 /* ---------- actions ---------- */
@@ -305,14 +344,13 @@ static void on_visualizer(lv_timer_t *t)
 
 /* ---------- screens ---------- */
 
-static lv_obj_t *new_bar(lv_obj_t *parent, lv_color_t color)
+static lv_obj_t *new_bar(lv_obj_t *parent)
 {
     lv_obj_t *bar = lv_bar_create(parent);
     lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(bar, DARK, 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(bar, color, LV_PART_INDICATOR);
-    return bar;
+    return tint(bar, LV_PART_INDICATOR);
 }
 
 // One line; text that doesn't fit scrolls by.
@@ -335,7 +373,7 @@ static lv_obj_t *icon_button(lv_obj_t *parent, lv_color_t color, const char *sym
 
 static void build_player(lv_obj_t *parent)
 {
-    source_label = text_box(parent, &font_text_14, ACCENT);
+    source_label = tint(text_box(parent, &font_text_14, WHITE), 0);
     title_label = scrolling_text(parent, &font_text_22, WHITE);
     artist_label = text_box(parent, &font_text_14, GREY);
     visualizer = plain(parent, 0, 0, 0, 0);
@@ -344,13 +382,13 @@ static void build_player(lv_obj_t *parent)
         vis_bars[i] = plain(visualizer, i * VIS_PITCH, VIS_HEIGHT - VIS_REST, VIS_PITCH - VIS_GAP, VIS_REST);
         lv_obj_remove_flag(vis_bars[i], LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_radius(vis_bars[i], 1, 0);
-        lv_obj_set_style_bg_color(vis_bars[i], ACCENT, 0);
+        tint(vis_bars[i], 0);
         lv_obj_set_style_bg_opa(vis_bars[i], LV_OPA_COVER, 0);
         vis_level[i] = vis_target[i] = VIS_REST;
     }
-    progress_bar = new_bar(parent, ACCENT);
+    progress_bar = new_bar(parent);
 
-    play_buttons[0] = icon_button(parent, ACCENT, LV_SYMBOL_PLAY, on_play, NULL);
+    play_buttons[0] = tint_button(icon_button(parent, WHITE, LV_SYMBOL_PLAY, on_play, NULL));
     next_buttons[0] = icon_button(parent, WHITE, LV_SYMBOL_NEXT, on_skip, (void *)1);
     lv_obj_add_event_cb(parent, on_touch, LV_EVENT_ALL, NULL);
 }
@@ -359,7 +397,7 @@ static void build_controls(lv_obj_t *parent)
 {
     song_label = scrolling_text(parent, &font_text_18, WHITE);
     prev_button = icon_button(parent, WHITE, LV_SYMBOL_PREV, on_skip, NULL);
-    play_buttons[1] = icon_button(parent, ACCENT, LV_SYMBOL_PLAY, on_play, NULL);
+    play_buttons[1] = tint_button(icon_button(parent, WHITE, LV_SYMBOL_PLAY, on_play, NULL));
     next_buttons[1] = icon_button(parent, WHITE, LV_SYMBOL_NEXT, on_skip, (void *)1);
     lv_obj_add_event_cb(parent, on_touch, LV_EVENT_ALL, NULL);
 }
@@ -375,7 +413,7 @@ static void build_presets(lv_obj_t *parent)
         // One to four dots in a square: lower left, lower right, upper right, upper left.
         for (int d = 0; d <= i; d++) {
             bool right = d == 1 || d == 2, upper = d >= 2;
-            lv_obj_align(dot(preset_buttons[i], ACCENT), LV_ALIGN_LEFT_MID, right ? 19 : 10, upper ? -5 : 4);
+            lv_obj_align(tint(dot(preset_buttons[i], WHITE), 0), LV_ALIGN_LEFT_MID, right ? 19 : 10, upper ? -5 : 4);
         }
     }
     lv_obj_add_event_cb(parent, on_touch, LV_EVENT_ALL, NULL);
@@ -390,7 +428,7 @@ static void build_volume_popup(lv_obj_t *screen)
     lv_obj_set_style_bg_opa(volume_popup, LV_OPA_COVER, 0);
     popup_label = text(volume_popup, &lv_font_montserrat_48, WHITE);
     lv_obj_align(popup_label, LV_ALIGN_CENTER, 0, -16);
-    popup_bar = new_bar(volume_popup, ACCENT);
+    popup_bar = new_bar(volume_popup);
     lv_obj_set_size(popup_bar, LV_PCT(80), 10);
     lv_obj_align(popup_bar, LV_ALIGN_CENTER, 0, 32);
 }
@@ -451,6 +489,9 @@ void ui_set_landscape(bool on)
 void ui_init(const ui_actions_t *actions)
 {
     act = *actions;
+    lv_style_init(&accent_style);
+    lv_style_init(&accent_pressed_style);
+    set_accent(0);
     lv_indev_t *touch = lv_indev_get_next(NULL);
     if (touch) lv_indev_set_long_press_time(touch, HOLD_MS);
 
@@ -553,7 +594,7 @@ static void new_spinner(lv_obj_t *parent)
     lv_obj_set_style_arc_width(spinner, 6, 0);
     lv_obj_set_style_arc_width(spinner, 6, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(spinner, DARK, 0);
-    lv_obj_set_style_arc_color(spinner, ACCENT, LV_PART_INDICATOR);
+    tint(spinner, LV_PART_INDICATOR);
 }
 
 void ui_show_status(const char *value, const char *hint)
@@ -615,6 +656,39 @@ static lv_obj_t *picker_button(const char *value, int height, int action)
     return btn;
 }
 
+static void mark_accent(lv_obj_t *row)
+{
+    for (int i = 0; i < ACCENT_COUNT; i++)
+        lv_obj_set_style_outline_opa(lv_obj_get_child(lv_obj_get_child(row, i), 0),
+                                     i == accent ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+}
+
+static void on_accent(lv_event_t *e)
+{
+    set_accent((int)(intptr_t)lv_event_get_user_data(e));
+    mark_accent(lv_obj_get_parent(lv_event_get_current_target(e)));
+    act.accent(accent);
+}
+
+// The accent colors, below the devices: rarely needed, and out of the way of stray touches.
+static void add_accents(void)
+{
+    lv_obj_t *row = plain(picker, 0, 0, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    for (int i = 0; i < ACCENT_COUNT; i++) {
+        lv_obj_t *cell = plain(row, 0, 0, 48, 36); // easier to hit than the circle alone
+        lv_obj_add_event_cb(cell, on_accent, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t *circle = dot(cell, lv_color_hex(ACCENTS[i]));
+        lv_obj_set_size(circle, 20, 20);
+        lv_obj_center(circle);
+        lv_obj_set_style_outline_color(circle, WHITE, 0);
+        lv_obj_set_style_outline_width(circle, 2, 0);
+        lv_obj_set_style_outline_pad(circle, 3, 0);
+    }
+    mark_accent(row);
+}
+
 void ui_show_device_search(void)
 {
     new_picker();
@@ -632,9 +706,11 @@ void ui_show_devices(const device_t *list, int count, const char *current)
         lv_obj_t *btn = picker_button(list[i].name, 50, i);
         if (strcmp(list[i].host, current)) continue;
         lv_obj_set_width(lv_obj_get_child(btn, 0), LV_PCT(76)); // room for the dot
-        lv_obj_align(dot(btn, ACCENT), LV_ALIGN_LEFT_MID, 10, 0);
+        lv_obj_align(tint(dot(btn, WHITE), 0), LV_ALIGN_LEFT_MID, 10, 0);
     }
-    if (!current[0]) { // the first choice; later the current device closes the list
+    if (current[0]) {
+        add_accents();
+    } else { // the first choice; later the current device closes the list
         lv_obj_t *btn = picker_button("Search again", 36, PICKER_AGAIN);
         lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
         lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), GREY, 0);
@@ -716,7 +792,7 @@ void ui_woke(void)
 // A wave through the bars that swells and sinks once. t runs from 0 to 1000.
 static void draw_invite(void *obj, int32_t t)
 {
-    int swell = lv_trigo_sin(t * 180 / 1000); // 0 up to 32767 and back
+    int swell = LV_MIN(2 * lv_trigo_sin(t * 180 / 1000), 32767); // up from 0, stay, and back
     for (int i = 0; i < INVITE_BARS; i++) {
         int wave = (lv_trigo_sin((t * UI_INVITE_MS / 3500 + 360 * 4 - i * 50) % 360) + 32768) / 2;
         int height = 6 + ((INVITE_HEIGHT - 6) * (swell >> 7) >> 8) * (wave >> 7) / 256;
@@ -743,7 +819,7 @@ void ui_show_invite(void)
     for (int i = 0; i < INVITE_BARS; i++) {
         lv_obj_t *bar = plain(group, 0, 0, 0, 0);
         lv_obj_set_style_radius(bar, 4, 0);
-        lv_obj_set_style_bg_color(bar, ACCENT, 0);
+        tint(bar, 0);
         lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     }
     lv_obj_t *label = text(group, &font_text_18, WHITE);

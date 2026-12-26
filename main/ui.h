@@ -12,9 +12,11 @@ typedef struct {
     void (*preset)(int slot); // 1-4
     void (*find_devices)(void); // answered with ui_show_devices
     void (*choose)(const device_t *device);
+    void (*accent)(int index); // the user chose another accent color; to be saved
 } ui_actions_t;
 
 void ui_init(const ui_actions_t *actions);
+void ui_set_accent(int index);                              // a saved choice
 void ui_set_landscape(bool landscape);                      // after the display has rotated
 void ui_show_player(const player_t *player);                 // also hides status/setup screens
 void ui_show_status(const char *text, const char *hint);     // full screen with a spinner
@@ -26,7 +28,7 @@ void ui_show_device_search(void);
 void ui_show_devices(const device_t *list, int count, const char *current);
 
 // The dark screen: a short animation that invites to play something, and what to do on waking up.
-#define UI_INVITE_MS 8000
+#define UI_INVITE_MS 15000
 void ui_show_invite(void);
 void ui_woke(void);
 
