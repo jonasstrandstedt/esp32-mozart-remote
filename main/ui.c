@@ -27,6 +27,7 @@ LV_FONT_DECLARE(font_text_22);
 #define VOLUME_HOLD_MS 1200        // ignore the Core's echo this long after a drag
 #define VOLUME_POPUP_MS 700        // the big number stays this long after a drag
 #define TOAST_MS 2500
+#define OFFER_PRESETS_MS (5 * 60 * 1000) // paused and untouched this long: show the presets
 #define HOLD_MS 700 // on the song: choose a device
 
 #define VIS_BARS 8
@@ -67,6 +68,8 @@ static struct {
 } vol;
 
 static enum { GESTURE_NONE, GESTURE_VOLUME, GESTURE_SWIPE } gesture; // of the latest touch
+static uint32_t last_playing;
+static bool presets_offered;   // the presets page was opened by itself, not by a swipe
 static bool moved;             // too far for a tap
 static uint32_t last_contact;  // when a finger was last seen swiping or dragging
 
@@ -198,9 +201,9 @@ static void show_page(int new_page)
         lv_obj_set_style_bg_color(dots[i], i == page ? WHITE : lv_color_hex(0x505050), 0);
 }
 
-static void turn_page(int step)
+static void go_to_page(int new_page)
 {
-    int new_page = LV_CLAMP(0, page + step, PAGE_COUNT - 1);
+    presets_offered = false;
     if (new_page == page) return;
     show_page(new_page);
     lv_obj_scroll_to_x(pages, page * lv_obj_get_width(pages), LV_ANIM_ON);
@@ -233,7 +236,7 @@ static void on_touch(lv_event_t *e)
         if (gesture == GESTURE_NONE) {
             if (LV_ABS(right) >= SWIPE_START && LV_ABS(right) > LV_ABS(up)) {
                 gesture = GESTURE_SWIPE;
-                turn_page(right > 0 ? -1 : 1);
+                go_to_page(LV_CLAMP(0, page + (right > 0 ? -1 : 1), PAGE_COUNT - 1));
             } else if (page != PAGE_PRESETS && LV_ABS(up) >= DRAG_START && LV_ABS(up) > 2 * LV_ABS(right)) {
                 gesture = GESTURE_VOLUME;
                 vol.start = point; // start from here, so the volume doesn't jump
@@ -269,10 +272,24 @@ static void on_touch(lv_event_t *e)
     }
 }
 
+static bool has_presets(void)
+{
+    for (int i = 0; i < PRESET_COUNT; i++)
+        if (shown.presets[i][0]) return true;
+    return false;
+}
+
 static void on_tick(lv_timer_t *t)
 {
     (void)t;
+    if (shown.playing) last_playing = lv_tick_get();
     if (vol.pressed) return;
+    // Paused for a while: the next thing wanted is probably something to start.
+    if (page != PAGE_PRESETS && !overlay && !picker && lv_tick_elaps(last_playing) >= OFFER_PRESETS_MS &&
+        lv_display_get_inactive_time(NULL) >= OFFER_PRESETS_MS && has_presets()) {
+        go_to_page(PAGE_PRESETS);
+        presets_offered = true;
+    }
     if (lv_tick_elaps(vol.released) >= VOLUME_POPUP_MS) lv_obj_add_flag(volume_popup, LV_OBJ_FLAG_HIDDEN);
     if (vol.holding && lv_tick_elaps(vol.released) >= VOLUME_HOLD_MS) {
         vol.holding = false;
@@ -478,6 +495,7 @@ void ui_show_player(const player_t *p)
         overlay = status_label = NULL;
     }
     shown = *p;
+    if (presets_offered && p->playing) go_to_page(PAGE_PLAYER);
 
     set_text(source_label, p->muted ? "Muted" : p->source);
     set_text(title_label, p->title[0] ? p->title : "Nothing playing");

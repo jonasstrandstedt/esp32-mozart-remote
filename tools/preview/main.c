@@ -325,8 +325,29 @@ int main(int argc, char **argv)
             log_text[0] = 0;
             run(1500); // the Core's level (40) comes back
         }
+        expect_page("still on player", 1);
+        run(4 * 60 * 1000);
+        expect_page("paused 4 minutes: stays", 1);
+        run(70 * 1000);
+        expect_page("paused 5 minutes: presets", 2);
+        p.playing = true;
+        ui_show_player(&p);
+        expect_page("music starts: back to player", 1);
+        run(6 * 60 * 1000);
+        expect_page("playing 6 minutes: stays", 1);
+        p.playing = false;
+        ui_show_player(&p);
+        run(5 * 60 * 1000 + 1000);
+        expect_page("paused again: presets", 2);
+        drag(20, 80, w - 20, 80);
+        expect_page("swipe away", 1);
         drag(w - 20, 80, 20, 80);
         expect("swipe to presets", "");
+        p.playing = true;
+        ui_show_player(&p);
+        expect_page("chosen presets page stays when music starts", 2);
+        p.playing = false;
+        ui_show_player(&p);
         snprintf(name, sizeof name, "6-presets-%s", kind);
         save(out, name);
         int px = landscape ? 238 : 86, py = landscape ? 40 : 116;

@@ -8,5 +8,6 @@ void board_backlight(int percent);
 // 1 = left edge up, 2 = upside down, 3 = right edge up.
 void board_set_turns(int turns);    // rotate picture and touch; needs the LVGL lock
 int board_read_turns(void);         // from gravity; -1 = lying flat or in between
+bool board_moved(void);             // was the remote being moved at the latest board_read_turns?
 
 bool board_button_pressed(void);    // BOOT

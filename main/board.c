@@ -33,10 +33,12 @@
 // The chip sits on the back of the board with its y axis pointing down (checked on the board).
 #define ACCEL_RIGHT(raw) (raw[0])
 #define ACCEL_UP(raw) (-raw[1])
+#define MOTION_MG 80
+#define MOTION_READS 2 // in a row
 
 static const char *TAG = "board";
 static i2c_master_dev_handle_t touch, imu;
-static bool imu_ok;
+static bool imu_ok, moved;
 static esp_lcd_panel_handle_t panel;
 static lv_display_t *display;
 
@@ -161,11 +163,32 @@ static void imu_init(i2c_master_bus_handle_t bus)
     ESP_LOGI(TAG, "accelerometer %s", imu_ok ? "ready" : "not found, staying in portrait");
 }
 
+// Compares each reading with a slowly following average. Lifting or tilting differs from it for a
+// while; a knock on the table is over within one reading.
+static void check_motion(const int16_t raw[3])
+{
+    static int average[3], seen = -1;
+    bool differs = false;
+    for (int i = 0; i < 3; i++) {
+        if (seen < 0) average[i] = raw[i];
+        differs |= LV_ABS(raw[i] - average[i]) > MOTION_MG * 16384 / 1000;
+        average[i] += (raw[i] - average[i]) / 8;
+    }
+    seen = differs ? LV_MAX(seen, 0) + 1 : 0;
+    moved = seen >= MOTION_READS;
+}
+
+bool board_moved(void)
+{
+    return moved;
+}
+
 int board_read_turns(void)
 {
     const uint8_t reg = 0x35;
     int16_t raw[3];
     if (!imu_ok || i2c_master_transmit_receive(imu, &reg, 1, (uint8_t *)raw, 6, 20) != ESP_OK) return -1;
+    check_motion(raw);
 
     // At rest the reading points up. ACCEL_* translate the chip's axes to the screen's.
     int right = ACCEL_RIGHT(raw), up = ACCEL_UP(raw);

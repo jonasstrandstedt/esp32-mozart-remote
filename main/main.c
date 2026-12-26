@@ -16,6 +16,7 @@
 #define BRIGHT 80
 #define DIMMED 5
 #define DIM_AFTER_MS 60000
+#define DARK_AFTER_MS 120000
 #define HICCUP_MS 6000
 #define HINT_AFTER_MS 10000 // what to do if searching takes this long
 #define TURN_CHECK_MS 100
@@ -25,7 +26,8 @@
 // Guarded by the LVGL lock, like the UI itself.
 static player_t player;
 static bool connected, was_connected;
-static uint32_t lost_at;
+static uint32_t lost_at, moved_at;
+static lv_obj_t *dark_shield;
 
 static void show_status(const char *text)
 {
@@ -122,14 +124,36 @@ static void on_command_failed(void)
     lvgl_port_unlock();
 }
 
-// Dims when unused. The touch that brightens the screen also works as usual.
-static void dim_timer(lv_timer_t *t)
+static void on_dark_touch(lv_event_t *e)
 {
-    static bool dimmed;
-    bool dim = lv_display_get_inactive_time(NULL) >= DIM_AFTER_MS;
-    if (dim == dimmed) return;
-    dimmed = dim;
-    board_backlight(dim ? DIMMED : BRIGHT);
+    lv_obj_delete_async(dark_shield);
+    dark_shield = NULL;
+}
+
+// Dims when unused, then goes dark. Lifting the remote or touching it brightens it again.
+// A touch while dimmed also works as usual, but in the dark, when no button can be seen, it only
+// wakes: a shield over everything takes that one touch.
+static void light_timer(lv_timer_t *t)
+{
+    static enum { LIT, DIM, DARK } light;
+    uint32_t idle = LV_MIN(lv_display_get_inactive_time(NULL), lv_tick_elaps(moved_at));
+    int wanted = idle >= DARK_AFTER_MS ? DARK : idle >= DIM_AFTER_MS ? DIM : LIT;
+    if (wanted == light) return;
+    if (light == DARK) ESP_LOGI("light", "woken by %s", lv_tick_elaps(moved_at) < 1000 ? "motion" : "touch");
+    if (wanted == DARK) ESP_LOGI("light", "dark");
+    light = wanted;
+    board_backlight(light == DARK ? 0 : light == DIM ? DIMMED : BRIGHT);
+
+    lv_indev_t *touch = lv_indev_get_next(NULL);
+    if (light == DARK && !dark_shield) {
+        dark_shield = lv_obj_create(lv_layer_sys());
+        lv_obj_remove_style_all(dark_shield);
+        lv_obj_set_size(dark_shield, LV_PCT(100), LV_PCT(100));
+        lv_obj_remove_flag(dark_shield, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(dark_shield, on_dark_touch, LV_EVENT_RELEASED, NULL);
+    } else if (light != DARK && dark_shield && lv_indev_get_state(touch) != LV_INDEV_STATE_PRESSED) {
+        on_dark_touch(NULL); // lifted, not touched
+    }
 }
 
 // Turn the picture with the remote. Lying flat keeps the last one.
@@ -137,6 +161,7 @@ static void turn_timer(lv_timer_t *t)
 {
     static int current, candidate, seen;
     int turns = board_read_turns();
+    if (board_moved()) moved_at = lv_tick_get();
     if (turns < 0 || turns == current) {
         seen = 0;
         return;
@@ -171,7 +196,7 @@ void app_main(void)
 
     if (wifi_start()) {
         lvgl_port_lock(0);
-        lv_timer_create(dim_timer, 50, NULL);
+        lv_timer_create(light_timer, 50, NULL);
         lv_timer_create(lost_timer, 250, NULL);
         lv_timer_create(turn_timer, TURN_CHECK_MS, NULL);
         lvgl_port_unlock();
