@@ -1,0 +1,688 @@
+#include "ui.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "lvgl.h"
+
+LV_FONT_DECLARE(font_text_14);
+LV_FONT_DECLARE(font_text_18);
+LV_FONT_DECLARE(font_text_22);
+
+#define WHITE lv_color_white()
+#define GREY lv_color_hex(0x9A9A9A)
+#define DARK lv_color_hex(0x262626)
+#define ACCENT lv_color_hex(0xFFA53D)   // amber
+
+#define SHORT 172 // the screen's short and long side
+#define LONG 320
+#define MARGIN 8
+
+#define DRAG_START 20              // pixels before a touch counts as a volume drag
+#define SWIPE_START 20             // pixels before a touch turns the page
+#define TAP_MOVE 12                // a finger that moved further isn't tapping (just over 1 mm)
+#define RESUME_MS 150              // a touch this soon after a swipe or drag continues it
+#define VOLUME_PIXELS_PER_STEP 10
+#define VOLUME_SEND_MS 250         // while dragging
+#define VOLUME_HOLD_MS 1200        // ignore the Core's echo this long after a drag
+#define VOLUME_POPUP_MS 700        // the big number stays this long after a drag
+#define TOAST_MS 2500
+#define HOLD_MS 700 // on the song: choose a device
+
+#define VIS_BARS 8
+#define VIS_PITCH 8
+#define VIS_GAP 2
+#define VIS_HEIGHT 40
+#define VIS_REST 3 // bar height while paused
+#define VIS_MS 50
+
+static ui_actions_t act;
+static player_t shown;
+
+static bool landscape;
+enum { PAGE_CONTROLS, PAGE_PLAYER, PAGE_PRESETS, PAGE_COUNT }; // left to right
+static int page = PAGE_PLAYER;
+
+static lv_obj_t *pages, *controls_page, *player_page, *presets_page;
+static lv_obj_t *source_label, *title_label, *artist_label, *progress_bar;
+static lv_obj_t *song_label; // artist and title on the controls page
+static lv_obj_t *play_buttons[2], *next_buttons[2], *prev_button; // [0] player, [1] controls page
+static lv_obj_t *visualizer, *vis_bars[VIS_BARS];
+static int vis_level[VIS_BARS], vis_target[VIS_BARS];
+static lv_obj_t *volume_popup, *popup_label, *popup_bar;
+static lv_obj_t *preset_buttons[PRESET_COUNT], *preset_labels[PRESET_COUNT];
+static lv_obj_t *dots[PAGE_COUNT];
+static lv_obj_t *overlay, *toast;
+static lv_obj_t *status_label, *hint_label; // in the overlay, or NULL
+static lv_obj_t *picker;                    // the list of devices, or NULL
+static device_t devices[DEVICES_MAX];
+#define PICKER_AGAIN -1
+static lv_timer_t *toast_timer;
+
+static struct {
+    bool pressed, holding;
+    lv_point_t start;
+    int start_level, level, sent;
+    uint32_t last_send, released;
+} vol;
+
+static enum { GESTURE_NONE, GESTURE_VOLUME, GESTURE_SWIPE } gesture; // of the latest touch
+static bool moved;             // too far for a tap
+static uint32_t last_contact;  // when a finger was last seen swiping or dragging
+
+/* ---------- small helpers ---------- */
+
+static lv_obj_t *plain(lv_obj_t *parent, int x, int y, int w, int h)
+{
+    lv_obj_t *obj = lv_obj_create(parent);
+    lv_obj_remove_style_all(obj);
+    lv_obj_set_pos(obj, x, y);
+    lv_obj_set_size(obj, w, h);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+    return obj;
+}
+
+static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *font, lv_color_t color)
+{
+    lv_obj_t *label = lv_label_create(parent);
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_obj_set_style_text_color(label, color, 0);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(label, "");
+    return label;
+}
+
+static lv_obj_t *text_box(lv_obj_t *parent, const lv_font_t *font, lv_color_t color)
+{
+    lv_obj_t *label = text(parent, font, color);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+    return label;
+}
+
+static void set_text(lv_obj_t *label, const char *value)
+{
+    if (strcmp(lv_label_get_text(label), value)) lv_label_set_text(label, value);
+}
+
+static void place(lv_obj_t *obj, int x, int y, int w, int h)
+{
+    lv_obj_set_pos(obj, x, y);
+    lv_obj_set_size(obj, w, h);
+}
+
+static lv_obj_t *button(lv_obj_t *parent, lv_color_t color, lv_event_cb_t on_click, void *data)
+{
+    lv_obj_t *btn = plain(parent, 0, 0, 0, 0);
+    // Bubbling lets a volume drag or a swipe start on a button too.
+    lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_ext_click_area(btn, 3); // no dead gaps between buttons
+    lv_obj_set_style_radius(btn, 18, 0);
+    lv_obj_set_style_bg_color(btn, color, 0);
+    lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(btn, lv_color_mix(GREY, color, LV_OPA_50), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(btn, on_click, LV_EVENT_CLICKED, data);
+    return btn;
+}
+
+static lv_obj_t *dot(lv_obj_t *parent, lv_color_t color)
+{
+    lv_obj_t *obj = plain(parent, 0, 0, 6, 6);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(obj, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(obj, color, 0);
+    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+    return obj;
+}
+
+/* ---------- actions ---------- */
+
+// Asked by every button: did the finger stay put, or was this a swipe or a volume drag?
+static bool was_tap(void)
+{
+    return gesture == GESTURE_NONE && !moved;
+}
+
+static void show_playing(bool playing)
+{
+    shown.playing = playing;
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *icon = lv_obj_get_child(play_buttons[i], 0);
+        set_text(icon, playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
+        lv_obj_align(icon, LV_ALIGN_CENTER, playing ? 0 : 3, 0);
+    }
+}
+
+static void on_play(lv_event_t *e)
+{
+    (void)e;
+    if (!was_tap()) return;
+    bool play = !shown.playing;
+    show_playing(play); // at once; the Core's own event follows
+    act.play(play);
+}
+
+static void on_skip(lv_event_t *e)
+{
+    if (!was_tap()) return;
+    act.skip(lv_event_get_user_data(e) != NULL);
+}
+
+static void on_preset(lv_event_t *e)
+{
+    if (!was_tap()) return;
+    act.preset((int)(intptr_t)lv_event_get_user_data(e));
+}
+
+static void show_volume(int level)
+{
+    char buf[8];
+    snprintf(buf, sizeof buf, "%d", level);
+    set_text(popup_label, buf);
+    lv_bar_set_value(popup_bar, level, LV_ANIM_OFF);
+}
+
+static void send_volume(void)
+{
+    if (vol.level == vol.sent) return;
+    vol.sent = vol.level;
+    vol.last_send = lv_tick_get();
+    if (shown.muted) act.mute(false);
+    shown.muted = false;
+    act.volume(vol.level);
+}
+
+static void show_page(int new_page)
+{
+    page = new_page;
+    for (int i = 0; i < PAGE_COUNT; i++)
+        lv_obj_set_style_bg_color(dots[i], i == page ? WHITE : lv_color_hex(0x505050), 0);
+}
+
+static void turn_page(int step)
+{
+    int new_page = LV_CLAMP(0, page + step, PAGE_COUNT - 1);
+    if (new_page == page) return;
+    show_page(new_page);
+    lv_obj_scroll_to_x(pages, page * lv_obj_get_width(pages), LV_ANIM_ON);
+}
+
+// A touch is a tap, a volume drag or a swipe; the first clear movement decides, and it stays that
+// until the next touch. A swipe turns one page however far or fast the finger moves.
+// The volume moves relative to the finger, so no touch ever jumps to a loud level.
+static void on_touch(lv_event_t *e)
+{
+    lv_point_t point;
+    lv_indev_t *indev = lv_indev_active();
+    if (!indev) return;
+    lv_indev_get_point(indev, &point);
+
+    switch (lv_event_get_code(e)) {
+    case LV_EVENT_PRESSED:
+        vol.pressed = true;
+        // If the touch panel loses the finger in the middle of a swipe or drag, the rest belongs to
+        // it: it mustn't turn another page or press a button.
+        if (lv_tick_elaps(last_contact) >= RESUME_MS) gesture = GESTURE_NONE;
+        moved = false;
+        vol.start = point;
+        vol.start_level = vol.level = vol.sent = lv_bar_get_value(popup_bar);
+        break;
+    case LV_EVENT_PRESSING: {
+        if (!vol.pressed) break;
+        int right = point.x - vol.start.x, up = vol.start.y - point.y;
+        if (LV_ABS(right) > TAP_MOVE || LV_ABS(up) > TAP_MOVE) moved = true;
+        if (gesture == GESTURE_NONE) {
+            if (LV_ABS(right) >= SWIPE_START && LV_ABS(right) > LV_ABS(up)) {
+                gesture = GESTURE_SWIPE;
+                turn_page(right > 0 ? -1 : 1);
+            } else if (page != PAGE_PRESETS && LV_ABS(up) >= DRAG_START && LV_ABS(up) > 2 * LV_ABS(right)) {
+                gesture = GESTURE_VOLUME;
+                vol.start = point; // start from here, so the volume doesn't jump
+                up = 0;
+                lv_obj_remove_flag(volume_popup, LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+        if (gesture != GESTURE_NONE) last_contact = lv_tick_get();
+        if (gesture != GESTURE_VOLUME) break;
+        vol.level = LV_CLAMP(0, vol.start_level + up / VOLUME_PIXELS_PER_STEP, 100);
+        show_volume(vol.level);
+        if (lv_tick_elaps(vol.last_send) >= VOLUME_SEND_MS) send_volume();
+        break;
+    }
+    case LV_EVENT_LONG_PRESSED: // next to the buttons, on the song
+        if (gesture || moved || lv_event_get_target(e) != lv_event_get_current_target(e)) break;
+        vol.pressed = false;
+        act.find_devices();
+        break;
+    case LV_EVENT_RELEASED:
+    case LV_EVENT_PRESS_LOST:
+        if (!vol.pressed) break;
+        vol.pressed = false;
+        // The gesture stays set, so the button under the finger ignores the click that follows.
+        if (gesture == GESTURE_VOLUME) {
+            send_volume();
+            vol.holding = true;
+            vol.released = lv_tick_get();
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+static void on_tick(lv_timer_t *t)
+{
+    (void)t;
+    if (vol.pressed) return;
+    if (lv_tick_elaps(vol.released) >= VOLUME_POPUP_MS) lv_obj_add_flag(volume_popup, LV_OBJ_FLAG_HIDDEN);
+    if (vol.holding && lv_tick_elaps(vol.released) >= VOLUME_HOLD_MS) {
+        vol.holding = false;
+        show_volume(shown.volume);
+    }
+}
+
+// Just for looks: the Core doesn't send any sound data. The bars wander while music plays and
+// sink when it's paused.
+static void on_visualizer(lv_timer_t *t)
+{
+    (void)t;
+    if (page != PAGE_PLAYER) return;
+    for (int i = 0; i < VIS_BARS; i++) {
+        if (!shown.playing) vis_target[i] = VIS_REST;
+        else if (vis_level[i] == vis_target[i]) vis_target[i] = (int)lv_rand(VIS_REST, VIS_HEIGHT);
+        int diff = vis_target[i] - vis_level[i];
+        if (!diff) continue;
+        vis_level[i] += LV_ABS(diff) < 5 ? LV_CLAMP(-1, diff, 1) : diff / 5;
+        lv_obj_set_y(vis_bars[i], VIS_HEIGHT - vis_level[i]);
+        lv_obj_set_height(vis_bars[i], vis_level[i]);
+    }
+}
+
+/* ---------- screens ---------- */
+
+static lv_obj_t *new_bar(lv_obj_t *parent, lv_color_t color)
+{
+    lv_obj_t *bar = lv_bar_create(parent);
+    lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(bar, DARK, 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(bar, color, LV_PART_INDICATOR);
+    return bar;
+}
+
+// One line; text that doesn't fit scrolls by.
+static lv_obj_t *scrolling_text(lv_obj_t *parent, const lv_font_t *font, lv_color_t color)
+{
+    lv_obj_t *label = text(parent, font, color);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    return label;
+}
+
+static lv_obj_t *icon_button(lv_obj_t *parent, lv_color_t color, const char *symbol, lv_event_cb_t on_click,
+                             void *data)
+{
+    lv_obj_t *btn = button(parent, color, on_click, data);
+    lv_obj_t *icon = text(btn, &lv_font_montserrat_28, lv_color_black());
+    lv_label_set_text(icon, symbol);
+    lv_obj_center(icon);
+    return btn;
+}
+
+static void build_player(lv_obj_t *parent)
+{
+    source_label = text_box(parent, &font_text_14, ACCENT);
+    title_label = scrolling_text(parent, &font_text_22, WHITE);
+    artist_label = text_box(parent, &font_text_14, GREY);
+    visualizer = plain(parent, 0, 0, 0, 0);
+    lv_obj_remove_flag(visualizer, LV_OBJ_FLAG_CLICKABLE);
+    for (int i = 0; i < VIS_BARS; i++) {
+        vis_bars[i] = plain(visualizer, i * VIS_PITCH, VIS_HEIGHT - VIS_REST, VIS_PITCH - VIS_GAP, VIS_REST);
+        lv_obj_remove_flag(vis_bars[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_radius(vis_bars[i], 1, 0);
+        lv_obj_set_style_bg_color(vis_bars[i], ACCENT, 0);
+        lv_obj_set_style_bg_opa(vis_bars[i], LV_OPA_COVER, 0);
+        vis_level[i] = vis_target[i] = VIS_REST;
+    }
+    progress_bar = new_bar(parent, ACCENT);
+
+    play_buttons[0] = icon_button(parent, ACCENT, LV_SYMBOL_PLAY, on_play, NULL);
+    next_buttons[0] = icon_button(parent, WHITE, LV_SYMBOL_NEXT, on_skip, (void *)1);
+    lv_obj_add_event_cb(parent, on_touch, LV_EVENT_ALL, NULL);
+}
+
+static void build_controls(lv_obj_t *parent)
+{
+    song_label = scrolling_text(parent, &font_text_18, WHITE);
+    prev_button = icon_button(parent, WHITE, LV_SYMBOL_PREV, on_skip, NULL);
+    play_buttons[1] = icon_button(parent, ACCENT, LV_SYMBOL_PLAY, on_play, NULL);
+    next_buttons[1] = icon_button(parent, WHITE, LV_SYMBOL_NEXT, on_skip, (void *)1);
+    lv_obj_add_event_cb(parent, on_touch, LV_EVENT_ALL, NULL);
+}
+
+static void build_presets(lv_obj_t *parent)
+{
+    for (int i = 0; i < PRESET_COUNT; i++) {
+        preset_buttons[i] = button(parent, DARK, on_preset, (void *)(intptr_t)(i + 1));
+        preset_labels[i] = text(preset_buttons[i], &font_text_18, WHITE);
+        lv_label_set_long_mode(preset_labels[i], LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_max_height(preset_labels[i], 2 * lv_font_get_line_height(&font_text_18), 0);
+        lv_obj_set_style_text_align(preset_labels[i], LV_TEXT_ALIGN_LEFT, 0);
+        // One to four dots in a square: lower left, lower right, upper right, upper left.
+        for (int d = 0; d <= i; d++) {
+            bool right = d == 1 || d == 2, upper = d >= 2;
+            lv_obj_align(dot(preset_buttons[i], ACCENT), LV_ALIGN_LEFT_MID, right ? 19 : 10, upper ? -5 : 4);
+        }
+    }
+    lv_obj_add_event_cb(parent, on_touch, LV_EVENT_ALL, NULL);
+}
+
+static void build_volume_popup(lv_obj_t *screen)
+{
+    volume_popup = plain(screen, 0, 0, LV_PCT(100), LV_PCT(100));
+    lv_obj_remove_flag(volume_popup, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(volume_popup, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_bg_color(volume_popup, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(volume_popup, LV_OPA_COVER, 0);
+    popup_label = text(volume_popup, &lv_font_montserrat_48, WHITE);
+    lv_obj_align(popup_label, LV_ALIGN_CENTER, 0, -16);
+    popup_bar = new_bar(volume_popup, ACCENT);
+    lv_obj_set_size(popup_bar, LV_PCT(80), 10);
+    lv_obj_align(popup_bar, LV_ALIGN_CENTER, 0, 32);
+}
+
+// Every position that depends on how the remote is held.
+static void layout(void)
+{
+    const int w = landscape ? LONG : SHORT, h = landscape ? SHORT : LONG;
+    const int text_w = landscape ? 148 : SHORT - 2 * MARGIN;
+
+    lv_obj_set_size(pages, w, h);
+    place(controls_page, PAGE_CONTROLS * w, 0, w, h);
+    place(player_page, PAGE_PLAYER * w, 0, w, h);
+    place(presets_page, PAGE_PRESETS * w, 0, w, h);
+
+    place(source_label, MARGIN, 10, text_w, 18);
+    place(title_label, MARGIN, 32, text_w, lv_font_get_line_height(&font_text_22));
+    place(artist_label, MARGIN, 62, text_w, 18);
+    const int vis_w = VIS_BARS * VIS_PITCH - VIS_GAP;
+    place(visualizer, MARGIN + (text_w - vis_w) / 2, 90, vis_w, VIS_HEIGHT);
+    place(progress_bar, MARGIN, 138, text_w, 3);
+
+    place(song_label, MARGIN, 10, w - 2 * MARGIN, lv_font_get_line_height(&font_text_18));
+
+    if (landscape) {
+        place(play_buttons[0], 164, 8, 148, 86); // text on the left, buttons on the right
+        place(next_buttons[0], 164, 100, 148, 56);
+        place(prev_button, 8, 40, 92, 116);
+        place(play_buttons[1], 106, 40, 108, 116);
+        place(next_buttons[1], 220, 40, 92, 116);
+    } else {
+        place(play_buttons[0], 8, 150, 156, 88);
+        place(next_buttons[0], 8, 244, 156, 60);
+        place(play_buttons[1], 8, 40, 156, 132);
+        place(prev_button, 8, 178, 75, 126);
+        place(next_buttons[1], 89, 178, 75, 126);
+    }
+
+    for (int i = 0; i < PRESET_COUNT; i++) {
+        if (landscape) place(preset_buttons[i], 8 + (i % 2) * 156, 8 + (i / 2) * 77, 148, 71);
+        else place(preset_buttons[i], 8, 8 + i * 74, 156, 68);
+        lv_obj_set_width(preset_labels[i], (landscape ? 148 : 156) - 38);
+        lv_obj_align(preset_labels[i], LV_ALIGN_LEFT_MID, 32, 0);
+    }
+    for (int i = 0; i < PAGE_COUNT; i++) lv_obj_set_pos(dots[i], w / 2 - 15 + i * 12, h - 10);
+
+    lv_obj_update_layout(pages);
+    lv_obj_scroll_to_x(pages, page * w, LV_ANIM_OFF);
+}
+
+void ui_set_landscape(bool on)
+{
+    if (landscape == on) return;
+    landscape = on;
+    layout();
+}
+
+void ui_init(const ui_actions_t *actions)
+{
+    act = *actions;
+    lv_indev_t *touch = lv_indev_get_next(NULL);
+    if (touch) lv_indev_set_long_press_time(touch, HOLD_MS);
+
+    lv_obj_t *screen = lv_screen_active();
+    lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
+    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+
+    pages = plain(screen, 0, 0, 0, 0);
+    controls_page = plain(pages, 0, 0, 0, 0);
+    player_page = plain(pages, 0, 0, 0, 0);
+    presets_page = plain(pages, 0, 0, 0, 0);
+    build_controls(controls_page);
+    build_player(player_page);
+    build_presets(presets_page);
+
+    for (int i = 0; i < PAGE_COUNT; i++) dots[i] = dot(screen, WHITE);
+    build_volume_popup(screen);
+    show_page(page);
+    layout();
+
+    player_t empty = {0};
+    ui_show_player(&empty);
+    lv_timer_create(on_tick, 100, NULL);
+    lv_timer_create(on_visualizer, VIS_MS, NULL);
+}
+
+void ui_show_player(const player_t *p)
+{
+    if (overlay) {
+        lv_obj_delete(overlay);
+        overlay = status_label = NULL;
+    }
+    shown = *p;
+
+    set_text(source_label, p->muted ? "Muted" : p->source);
+    set_text(title_label, p->title[0] ? p->title : "Nothing playing");
+    set_text(artist_label, p->artist);
+    char song[sizeof p->artist + sizeof p->title + 8];
+    snprintf(song, sizeof song, "%s%s%s", p->artist, p->artist[0] && p->title[0] ? " – " : "", p->title);
+    set_text(song_label, song[0] ? song : "Nothing playing");
+    show_playing(p->playing);
+
+    if (p->duration > 0) {
+        lv_obj_remove_flag(progress_bar, LV_OBJ_FLAG_HIDDEN);
+        lv_bar_set_range(progress_bar, 0, p->duration);
+        lv_bar_set_value(progress_bar, p->progress, LV_ANIM_OFF);
+    } else {
+        lv_obj_add_flag(progress_bar, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    if (!vol.pressed && !vol.holding) show_volume(p->volume);
+
+    for (int i = 0; i < PRESET_COUNT; i++) {
+        set_text(preset_labels[i], p->presets[i]);
+        if (p->presets[i][0]) lv_obj_remove_flag(preset_buttons[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(preset_buttons[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static lv_obj_t *new_overlay(void)
+{
+    if (overlay) lv_obj_delete(overlay);
+    status_label = NULL;
+    overlay = plain(lv_screen_active(), 0, 0, LV_PCT(100), LV_PCT(100));
+    lv_obj_add_flag(overlay, LV_OBJ_FLAG_CLICKABLE); // blocks the player underneath
+    lv_obj_set_style_bg_color(overlay, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(overlay, LV_OPA_COVER, 0);
+    return overlay;
+}
+
+static lv_obj_t *wrapped(lv_obj_t *parent, const lv_font_t *font, lv_color_t color, const char *value)
+{
+    lv_obj_t *label = text(parent, font, color);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(label, LV_PCT(90));
+    lv_label_set_text(label, value);
+    return label;
+}
+
+static void on_hold(lv_event_t *e)
+{
+    (void)e;
+    act.find_devices();
+}
+
+static void centered_column(lv_obj_t *obj, int gap)
+{
+    lv_obj_set_flex_flow(obj, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(obj, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(obj, gap, 0);
+}
+
+static void new_spinner(lv_obj_t *parent)
+{
+    lv_obj_t *spinner = lv_spinner_create(parent);
+    lv_spinner_set_anim_params(spinner, 1200, 220);
+    lv_obj_set_size(spinner, 56, 56);
+    lv_obj_remove_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_arc_width(spinner, 6, 0);
+    lv_obj_set_style_arc_width(spinner, 6, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(spinner, DARK, 0);
+    lv_obj_set_style_arc_color(spinner, ACCENT, LV_PART_INDICATOR);
+}
+
+void ui_show_status(const char *value, const char *hint)
+{
+    if (!status_label) { // otherwise only the text changes, and the spinner keeps going
+        lv_obj_t *o = new_overlay();
+        centered_column(o, 16);
+        lv_obj_add_event_cb(o, on_hold, LV_EVENT_LONG_PRESSED, NULL);
+        new_spinner(o);
+        status_label = wrapped(o, &font_text_18, WHITE, "");
+        hint_label = wrapped(o, &font_text_14, GREY, "");
+    }
+    set_text(status_label, value);
+    set_text(hint_label, hint);
+    if (hint[0]) lv_obj_remove_flag(hint_label, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(hint_label, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* ---------- choosing a device ---------- */
+
+static void close_picker(void)
+{
+    if (picker) lv_obj_delete_async(picker); // may be called by one of its own buttons
+    picker = NULL;
+}
+
+static void new_picker(void)
+{
+    close_picker();
+    picker = plain(lv_layer_top(), 0, 0, LV_PCT(100), LV_PCT(100));
+    lv_obj_add_flag(picker, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(picker, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(picker, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_bg_color(picker, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(picker, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(picker, MARGIN, 0);
+    centered_column(picker, 6);
+}
+
+static void on_picker_button(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (i == PICKER_AGAIN) {
+        act.find_devices();
+        return;
+    }
+    close_picker();
+    act.choose(&devices[i]); // choosing the current one just closes the list
+}
+
+static lv_obj_t *picker_button(const char *value, int height, int action)
+{
+    lv_obj_t *btn = button(picker, DARK, on_picker_button, (void *)(intptr_t)action);
+    lv_obj_remove_flag(btn, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_size(btn, LV_PCT(100), height);
+    lv_obj_t *label = wrapped(btn, &font_text_18, WHITE, value);
+    lv_obj_set_style_max_height(label, 2 * lv_font_get_line_height(&font_text_18), 0);
+    lv_obj_center(label);
+    return btn;
+}
+
+void ui_show_device_search(void)
+{
+    new_picker();
+    lv_obj_set_style_pad_row(picker, 16, 0);
+    new_spinner(picker);
+    wrapped(picker, &font_text_18, WHITE, "Searching for devices…");
+}
+
+void ui_show_devices(const device_t *list, int count, const char *current)
+{
+    if (!picker && current[0]) return;
+    new_picker();
+    memcpy(devices, list, count * sizeof *list);
+    for (int i = 0; i < count; i++) {
+        lv_obj_t *btn = picker_button(list[i].name, 50, i);
+        if (strcmp(list[i].host, current)) continue;
+        lv_obj_set_width(lv_obj_get_child(btn, 0), LV_PCT(76)); // room for the dot
+        lv_obj_align(dot(btn, ACCENT), LV_ALIGN_LEFT_MID, 10, 0);
+    }
+    if (!current[0]) { // the first choice; later the current device closes the list
+        lv_obj_t *btn = picker_button("Search again", 36, PICKER_AGAIN);
+        lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), GREY, 0);
+    }
+    // Centred if it fits, from the top if it has to scroll.
+    lv_obj_update_layout(picker);
+    if (lv_obj_get_scroll_bottom(picker) > 0 || lv_obj_get_scroll_top(picker) > 0)
+        lv_obj_set_flex_align(picker, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+}
+
+void ui_show_setup(const char *ssid, const char *password)
+{
+    lv_obj_t *o = new_overlay();
+    centered_column(o, 10);
+
+    wrapped(o, &font_text_22, WHITE, "Wi-Fi setup");
+    wrapped(o, &font_text_14, GREY, "Scan with your phone");
+
+    char buf[128];
+    lv_obj_t *qr = lv_qrcode_create(o);
+    lv_qrcode_set_size(qr, 124);
+    lv_obj_set_style_border_color(qr, WHITE, 0);
+    lv_obj_set_style_border_width(qr, 6, 0);
+    snprintf(buf, sizeof buf, "WIFI:T:WPA;S:%s;P:%s;;", ssid, password);
+    lv_qrcode_update(qr, buf, strlen(buf));
+
+    snprintf(buf, sizeof buf, "or join %s\npassword %s\nand open 192.168.4.1", ssid, password);
+    wrapped(o, &font_text_14, GREY, buf);
+}
+
+static void hide_toast(lv_timer_t *t)
+{
+    (void)t;
+    lv_obj_delete(toast);
+    toast = NULL;
+    toast_timer = NULL; // a repeat count of 1 deletes the timer
+}
+
+void ui_toast(const char *value)
+{
+    if (toast) {
+        lv_obj_delete(toast);
+        lv_timer_delete(toast_timer);
+    }
+    toast = lv_obj_create(lv_layer_top());
+    lv_obj_remove_flag(toast, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(toast, SHORT - 2 * MARGIN, LV_SIZE_CONTENT);
+    lv_obj_align(toast, LV_ALIGN_TOP_MID, 0, 8);
+    lv_obj_set_style_bg_color(toast, WHITE, 0);
+    lv_obj_set_style_border_width(toast, 0, 0);
+    lv_obj_set_style_radius(toast, 12, 0);
+    lv_obj_set_style_pad_all(toast, 8, 0);
+    lv_obj_t *label = wrapped(toast, &font_text_14, lv_color_black(), value);
+    lv_obj_set_width(label, LV_PCT(100));
+
+    toast_timer = lv_timer_create(hide_toast, TOAST_MS, NULL);
+    lv_timer_set_repeat_count(toast_timer, 1);
+}

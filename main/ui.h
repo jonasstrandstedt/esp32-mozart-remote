@@ -1,0 +1,28 @@
+// The touch interface. LVGL only, so it can be previewed on a PC (tools/preview).
+// Every function must be called with the LVGL lock held.
+#pragma once
+#include "device.h"
+#include "player.h"
+
+typedef struct {
+    void (*play)(bool play);
+    void (*skip)(bool forward);
+    void (*volume)(int level);
+    void (*mute)(bool mute);
+    void (*preset)(int slot); // 1-4
+    void (*find_devices)(void); // answered with ui_show_devices
+    void (*choose)(const device_t *device);
+} ui_actions_t;
+
+void ui_init(const ui_actions_t *actions);
+void ui_set_landscape(bool landscape);                      // after the display has rotated
+void ui_show_player(const player_t *player);                 // also hides status/setup screens
+void ui_show_status(const char *text, const char *hint);     // full screen with a spinner
+void ui_show_setup(const char *ssid, const char *password);  // full screen with QR code
+
+// The list of devices, on top of everything else. The current one has a dot, and choosing it just
+// closes the list. With no current device ("") the list shows even if nobody asked for it.
+void ui_show_device_search(void);
+void ui_show_devices(const device_t *list, int count, const char *current);
+
+void ui_toast(const char *text);                             // short notice over the player

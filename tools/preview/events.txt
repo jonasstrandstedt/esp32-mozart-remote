@@ -1,0 +1,5 @@
+{"eventData":{"level":{"level":40},"muted":{"muted":false}},"eventType":"WebSocketEventVolume"}
+{"eventData":{"id":"spotify","name":"Spotify"},"eventType":"WebSocketEventSourceChange"}
+{"eventData":{"value":"started"},"eventType":"WebSocketEventPlaybackState"}
+{"eventData":{"artistName":"Björk Example","title":"A title that is too long for one row","totalDurationSeconds":300},"eventType":"WebSocketEventPlaybackMetadata"}
+{"eventData":{"progress":100},"eventType":"WebSocketEventPlaybackProgress"}

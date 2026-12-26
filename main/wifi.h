@@ -1,0 +1,15 @@
+#pragma once
+#include <stdbool.h>
+
+// Join the saved network. Returns false if none is saved (then start the portal).
+bool wifi_start(void);
+void wifi_wait_connected(void);
+bool wifi_is_connected(void);
+const char *wifi_ssid(void);
+int wifi_signal(void);      // dBm, 0 if not connected
+int wifi_drops(int *reason); // times disconnected since start, and the latest reason
+void wifi_forget_and_restart(void);
+
+// Setup mode: opens our own network with a page for choosing the home Wi-Fi.
+// Restarts the remote once a network has been saved.
+void portal_start(char ssid[33], char password[16]);

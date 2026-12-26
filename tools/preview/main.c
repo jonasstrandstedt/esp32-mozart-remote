@@ -1,0 +1,338 @@
+// Draws the remote's screens on a PC and saves them as images, no hardware needed.
+//   preview <output folder> <events.txt> <presets.json>
+// events.txt holds notifications from the Core, one JSON object per line.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "lvgl.h"
+#include "player.h"
+#include "ui.h"
+
+#define W 172
+#define H 320
+static uint16_t fb[W * H];
+static int w = W, h = H;
+static uint32_t now;
+static lv_point_t finger;
+static bool down;
+static char log_text[512];
+
+static uint32_t tick(void) { return now; }
+static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *px) { lv_display_flush_ready(d); }
+static void read_touch(lv_indev_t *i, lv_indev_data_t *d)
+{
+    d->point = finger;
+    d->state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+static void run(int ms)
+{
+    for (int i = 0; i < ms; i += 10) { now += 10; lv_timer_handler(); }
+}
+static void save(const char *dir, const char *name)
+{
+    char path[512];
+    run(100);
+    lv_refr_now(NULL);
+    snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); exit(1); }
+    fprintf(f, "P6 %d %d 255\n", w, h);
+    for (int i = 0; i < W * H; i++) {
+        uint16_t c = fb[i];
+        fputc((c >> 11) * 255 / 31, f);
+        fputc(((c >> 5) & 63) * 255 / 63, f);
+        fputc((c & 31) * 255 / 31, f);
+    }
+    fclose(f);
+}
+static void drag(int x1, int y1, int x2, int y2)
+{
+    finger = (lv_point_t){x1, y1};
+    down = true;
+    run(50);
+    for (int i = 1; i <= 20; i++) {
+        finger = (lv_point_t){x1 + (x2 - x1) * i / 20, y1 + (y2 - y1) * i / 20};
+        run(20);
+    }
+    run(50); // let the last position be read before lifting the finger
+    down = false;
+    run(600);
+}
+
+static void note(const char *what, int v)
+{
+    size_t n = strlen(log_text);
+    snprintf(log_text + n, sizeof log_text - n, "%s=%d ", what, v);
+}
+static void a_play(bool v) { note("play", v); }
+static void a_skip(bool v) { note("skip", v); }
+static void a_volume(int v) { note("vol", v); }
+static void a_mute(bool v) { note("mute", v); }
+static void a_preset(int v) { note("preset", v); }
+static void a_find(void) { note("find", 1); }
+static void a_choose(const device_t *d) { note("choose", d->host[0]); }
+static void expect(const char *step, const char *want)
+{
+    bool ok = !strcmp(log_text, want);
+    printf("%s %-22s %s%s%s\n", ok ? "ok  " : "FAIL", step, log_text, ok ? "" : " wanted ", ok ? "" : want);
+    if (!ok) atexit((void (*)(void))abort);
+    log_text[0] = 0;
+}
+
+static void move(int x1, int y1, int x2, int y2, int ms)
+{
+    down = true;
+    for (int t = 0; t <= ms; t += 10) {
+        finger = (lv_point_t){x1 + (x2 - x1) * t / ms, y1 + (y2 - y1) * t / ms};
+        run(10);
+    }
+}
+static void lift(int ms)
+{
+    down = false;
+    run(ms);
+}
+// The page whose dot is lit and that is really in view, checked after a swipe.
+static void expect_page(const char *step, int want)
+{
+    run(600);
+    lv_refr_now(NULL);
+    int lit = -1;
+    for (int i = 0; i < 3; i++)
+        if (fb[(h - 7) * w + w / 2 - 12 + i * 12] == 0xFFFF) lit = i;
+    bool ok = lit == want && !log_text[0];
+    printf("%s %s: page %d %s\n", ok ? "ok  " : "FAIL", step, lit, log_text);
+    if (!ok) exit(1);
+}
+
+// Do the visualizer's bars change within half a second?
+static bool bars_move(void)
+{
+    static uint16_t before[W * H];
+    run(20);
+    lv_refr_now(NULL);
+    memcpy(before, fb, sizeof fb);
+    run(500);
+    lv_refr_now(NULL);
+    for (int y = 90; y < 130; y++)
+        if (memcmp(before + y * w + 10, fb + y * w + 10, 140 * sizeof *fb)) return true;
+    return false;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 4) { fprintf(stderr, "usage: preview <out> <events.txt> <presets.json>\n"); return 2; }
+    const char *out = argv[1];
+    lv_init();
+    lv_tick_set_cb(tick);
+    lv_display_t *d = lv_display_create(W, H);
+    lv_display_set_buffers(d, fb, NULL, sizeof fb, LV_DISPLAY_RENDER_MODE_DIRECT);
+    lv_display_set_flush_cb(d, flush);
+    lv_indev_t *in = lv_indev_create();
+    lv_indev_set_type(in, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(in, read_touch);
+    lv_timer_set_period(lv_indev_get_read_timer(in), 15); // as in main/board.c
+
+    ui_init(&(ui_actions_t){a_play, a_skip, a_volume, a_mute, a_preset, a_find, a_choose});
+    ui_show_setup("Beomote", "k7wm3xpa");
+    save(out, "1-setup");
+    ui_show_status("Searching…", "");
+    save(out, "2-searching");
+    move(86, 160, 86, 160, 900);
+    lift(100);
+    expect("hold on searching", "find=1 ");
+    ui_show_status("Searching…", "Hold here to choose a device");
+    save(out, "2-searching-hint");
+
+    player_t p = {0};
+    static char buf[16384];
+    FILE *f = fopen(argv[3], "rb");
+    size_t n = f ? fread(buf, 1, sizeof buf, f) : 0;
+    if (!n || !player_apply_presets(&p, buf, n)) { puts("FAIL presets"); return 1; }
+    fclose(f);
+    f = fopen(argv[2], "r");
+    if (!f) { perror(argv[2]); return 1; }
+    while (fgets(buf, sizeof buf, f)) player_apply_event(&p, buf, strlen(buf));
+    fclose(f);
+    printf("title='%s' artist='%s' source='%s' volume=%d %d/%ds presets='%s','%s','%s','%s'\n", p.title,
+           p.artist, p.source, p.volume, p.progress, p.duration, p.presets[0], p.presets[1], p.presets[2],
+           p.presets[3]);
+    ui_show_player(&p);
+    save(out, "3-player");
+
+    p.volume = 40;
+    p.playing = false;
+    for (int landscape = 0; landscape < 2; landscape++) {
+        const char *kind = landscape ? "landscape" : "portrait";
+        char name[64];
+        if (landscape) {
+            w = H, h = W;
+            lv_display_set_resolution(d, w, h);
+            lv_display_set_buffers(d, fb, NULL, sizeof fb, LV_DISPLAY_RENDER_MODE_DIRECT);
+            ui_set_landscape(true);
+            // still on the presets page after turning; go back to the player
+            drag(100, 80, 100, 80);
+            expect("page kept when turned", "preset=1 ");
+            run(3000);
+            drag(40, 80, 280, 80);
+            expect("swipe to player", "");
+        }
+        printf("-- %s\n", kind);
+        ui_show_player(&p);
+        snprintf(name, sizeof name, "4-player-%s", kind);
+        save(out, name);
+        int play_x = landscape ? 238 : 86, play_y = landscape ? 50 : 190;
+        int next_y = landscape ? 128 : 274;
+        int text_x = 80, text_y = 50;
+
+        drag(play_x, play_y, play_x, play_y);
+        expect("tap play", "play=1 ");
+        ui_show_player(&p);
+        drag(play_x, next_y, play_x, next_y);
+        expect("tap next", "skip=1 ");
+        run(1000);
+        bool still = !bars_move();
+        p.playing = true;
+        ui_show_player(&p);
+        bool ok_bars = still && bars_move();
+        printf("%s bars move only while playing\n", ok_bars ? "ok  " : "FAIL");
+        if (!ok_bars) return 1;
+        snprintf(name, sizeof name, "4-playing-%s", kind);
+        save(out, name);
+        p.playing = false;
+        ui_show_player(&p);
+
+        drag(20, 80, w - 20, 80);
+        expect("swipe to controls", "");
+        snprintf(name, sizeof name, "8-controls-%s", kind);
+        save(out, name);
+        int cx[] = {landscape ? 54 : 45, w / 2, landscape ? 266 : 127};
+        int cy[] = {landscape ? 98 : 240, landscape ? 98 : 106, landscape ? 98 : 240};
+        drag(cx[0], cy[0], cx[0], cy[0]);
+        expect("controls: previous", "skip=0 ");
+        drag(cx[1], cy[1], cx[1], cy[1]);
+        expect("controls: play", "play=1 ");
+        ui_show_player(&p);
+        drag(cx[2], cy[2], cx[2], cy[2]);
+        expect("controls: next", "skip=1 ");
+        move(w - 10, 80, 10, 80, 60);
+        lift(0);
+        expect_page("fast flick turns one page", 1);
+        move(20, 80, w - 20, 80, 100);
+        lift(0);
+        expect_page("and back", 0);
+        move(w - 10, 80, w / 2, 80, 100);
+        lift(30); // the touch panel loses the finger for a moment
+        move(w / 2, 80, 5, 80, 100);
+        lift(0);
+        expect_page("interrupted swipe turns one page", 1);
+        move(w - 20, 60, w - 60, 60, 100);
+        move(w - 60, 60, w - 60, 150, 300);
+        lift(0);
+        expect_page("swipe that wobbles leaves the volume alone", 2);
+        move(20, 60, w - 20, 60, 200);
+        lift(0);
+        expect_page("back to player", 1);
+
+        // Start on the play button: nothing but a still finger may press it.
+        move(play_x, play_y, play_x - 17, play_y, 100);
+        lift(0);
+        expect_page("too short a swipe does nothing", 1);
+        move(play_x, play_y, play_x - 60, play_y, 100);
+        lift(60);
+        move(play_x - 60, play_y, play_x - 62, play_y, 60);
+        lift(0);
+        expect_page("interrupted swipe presses no button", 2);
+        move(20, play_y, 80, play_y, 100);
+        lift(60);
+        move(play_x, play_y, play_x, play_y, 60);
+        lift(0);
+        expect_page("also not on the page it turns to", 1);
+        move(play_x, play_y, play_x + 8, play_y - 8, 100);
+        lift(600);
+        expect("slightly shaky tap", "play=1 ");
+        ui_show_player(&p);
+        drag(text_x, text_y, text_x, text_y);
+        expect("tap text does nothing", "");
+        move(text_x, text_y, text_x, text_y, 900);
+        lift(100);
+        expect("hold on the song", "find=1 ");
+        move(play_x, play_y, play_x, play_y, 900);
+        lift(100);
+        expect("hold on play only plays", "play=1 ");
+        const device_t list[] = {{"Beosound A5", "a", "1"}, {"Beoconnect Core", "b", "2"}};
+        ui_show_devices(list, 2, "b");
+        run(50);
+        drag(text_x, text_y, text_x, text_y);
+        expect("closed list stays closed", "");
+        ui_show_device_search();
+        snprintf(name, sizeof name, "9-search-%s", kind);
+        save(out, name);
+        ui_show_devices(list, 2, "b");
+        snprintf(name, sizeof name, "9-devices-%s", kind);
+        save(out, name);
+        ui_show_player(&p); // updates keep coming; the list stays
+        drag(w / 2, landscape ? 58 : 130, w / 2, landscape ? 58 : 130);
+        expect("choose first device", "choose=97 ");
+        ui_show_devices(list, 2, ""); // first start: must choose
+        run(50);
+        drag(w / 2, landscape ? 138 : 216, w / 2, landscape ? 138 : 216);
+        expect("search again", "find=1 ");
+        ui_show_devices(list, 2, "b");
+        run(50);
+        drag(w / 2, landscape ? 116 : 188, w / 2, landscape ? 116 : 188);
+        expect("current device closes list", "choose=98 ");
+        drag(play_x, play_y, play_x, play_y);
+        expect("play works after closing", "play=1 ");
+        ui_show_player(&p);
+        p.muted = true;
+        ui_show_player(&p);
+        snprintf(name, sizeof name, "7-muted-%s", kind);
+        save(out, name);
+        drag(text_x, 110, text_x, 60);
+        bool unmuted = !strncmp(log_text, "mute=0 vol=", 11) && !strstr(log_text + 1, "mute");
+        printf("%s drag while muted       %s\n", unmuted ? "ok  " : "FAIL", log_text);
+        if (!unmuted) return 1;
+        log_text[0] = 0;
+        p.muted = false;
+        run(1500);
+        ui_show_player(&p);
+        // Start on the play button: only the volume may change.
+        for (int dir = 1; dir >= -1; dir -= 2) {
+            int from = landscape ? 86 : 190;
+            finger = (lv_point_t){play_x, from};
+            down = true;
+            run(50);
+            for (int i = 1; i <= 60; i++) {
+                finger.y = from - dir * i;
+                run(20);
+            }
+            run(50);
+            if (dir > 0) {
+                snprintf(name, sizeof name, "5-volume-%s", kind);
+                save(out, name);
+            }
+            down = false;
+            run(100);
+            int last = -1;
+            const char *at = log_text;
+            while ((at = strstr(at, "vol="))) last = atoi(at += 4);
+            bool ok = dir > 0 ? last == 44 : last == 36;
+            ok = ok && !strstr(log_text, "play") && !strstr(log_text, "mute");
+            printf("%s drag %s 60 px from play  %s\n", ok ? "ok  " : "FAIL", dir > 0 ? "up  " : "down", log_text);
+            if (!ok) return 1;
+            log_text[0] = 0;
+            run(1500); // the Core's level (40) comes back
+        }
+        drag(w - 20, 80, 20, 80);
+        expect("swipe to presets", "");
+        snprintf(name, sizeof name, "6-presets-%s", kind);
+        save(out, name);
+        int px = landscape ? 238 : 86, py = landscape ? 40 : 116;
+        drag(px, py, px, py);
+        expect("tap preset 2", "preset=2 ");
+        run(3000);
+    }
+    return 0;
+}
