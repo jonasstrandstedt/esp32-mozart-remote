@@ -781,7 +781,7 @@ void ui_show_setup(const char *ssid, const char *password)
     lv_qrcode_update(qr, buf, strlen(buf));
 
     snprintf(buf, sizeof buf, "or join\n%s\npassword %s\nand open 192.168.4.1", ssid, password);
-    wrapped(o, &font_text_14, GREY, buf);
+    lv_obj_set_width(wrapped(o, &font_text_14, GREY, buf), LV_PCT(100)); // the name just fits
 }
 
 static void hide_toast(lv_timer_t *t)
