@@ -4,6 +4,10 @@ A small touch remote for Bang & Olufsen speakers and streamers, running on a che
 1.47" screen. It shows what is playing and controls playback, volume and presets. It talks directly
 to the product over your own network: no cloud, no account and no server.
 
+| Playing | Left alone while music plays |
+|---|---|
+| ![Song, artist and progress next to large play and next buttons](docs/playing-landscape.png) | ![The song's title passing by in very large letters](docs/screensaver.png) |
+
 This is a hobby project, not made or endorsed by Bang & Olufsen.
 
 ## What you need
@@ -68,6 +72,10 @@ With a single product on the network the remote just uses it. With several it as
 There are three pages. One swipe turns one page, however far or fast. Held upright (portrait) they lie
 side by side; held sideways (landscape) they lie above each other, so you swipe up and down.
 
+| Left / top | Middle | Right / bottom |
+|---|---|---|
+| ![Large previous, play and next buttons next to a volume bar](docs/controls.png) | ![Song, artist, moving bars, and play and next buttons](docs/playing.png) | ![Four presets](docs/presets.png) |
+
 | Page | |
 |---|---|
 | Left / top | Large previous, play/pause and next, and the current volume |
@@ -80,6 +88,9 @@ side by side; held sideways (landscape) they lie above each other, so you swipe 
   so, and changing the volume unmutes it.
 - **Change product or accent color:** hold a finger on the song for a second. Tap the current product
   (the one with a dot) to close the list.
+
+  ![Two products to choose from, above six accent colors](docs/devices.png)
+
 - **Portrait or landscape:** the picture turns with the remote; lying flat keeps the last one.
 - **Change Wi-Fi:** hold the BOOT button for 3 seconds while it is running.
 
@@ -110,6 +121,8 @@ The moving bars are only decoration, as the product doesn't send any sound data.
 
     cmake -S tools/preview -B /tmp/beomote-preview && cmake --build /tmp/beomote-preview -j
     mkdir -p /tmp/beomote-shots && cd tools/preview && /tmp/beomote-preview/preview /tmp/beomote-shots events.txt presets.json
+
+The pictures in `docs` come from it, with another song in `events.txt`.
 
 ## Code
 
