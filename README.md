@@ -70,7 +70,7 @@ side by side; held sideways (landscape) they lie above each other, so you swipe 
 
 | Page | |
 |---|---|
-| Left / top | Large previous, play/pause and next |
+| Left / top | Large previous, play/pause and next, and the current volume |
 | Middle (shown first) | Song, artist, source and progress, with play/pause and next |
 | Right / bottom | The product's four presets |
 

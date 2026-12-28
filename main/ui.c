@@ -57,6 +57,7 @@ static lv_obj_t *pages, *controls_page, *player_page, *presets_page;
 static lv_obj_t *source_label, *title_label, *artist_label, *progress_bar;
 static lv_obj_t *song_label; // artist and title on the controls page
 static lv_obj_t *play_buttons[2], *next_buttons[2], *prev_button; // [0] player, [1] controls page
+static lv_obj_t *level_bar, *level_minus, *level_plus; // the volume on the controls page, only to look at
 static lv_obj_t *visualizer, *vis_bars[VIS_BARS];
 static int vis_level[VIS_BARS], vis_target[VIS_BARS];
 static lv_obj_t *volume_popup, *popup_label, *popup_bar;
@@ -224,6 +225,13 @@ static void show_volume(int level)
     snprintf(buf, sizeof buf, "%d", level);
     set_text(popup_label, buf);
     lv_bar_set_value(popup_bar, level, LV_ANIM_OFF);
+    lv_bar_set_value(level_bar, level, LV_ANIM_OFF);
+}
+
+static void show_muted(bool muted)
+{
+    shown.muted = muted;
+    lv_obj_set_state(level_bar, LV_STATE_DISABLED, muted); // grey
 }
 
 static void send_volume(void)
@@ -232,7 +240,7 @@ static void send_volume(void)
     vol.sent = vol.level;
     vol.last_send = lv_tick_get();
     if (shown.muted) act.mute(false);
-    shown.muted = false;
+    show_muted(false);
     act.volume(vol.level);
 }
 
@@ -408,6 +416,12 @@ static void build_controls(lv_obj_t *parent)
     prev_button = icon_button(parent, WHITE, LV_SYMBOL_PREV, on_skip, NULL);
     play_buttons[1] = tint_button(icon_button(parent, WHITE, LV_SYMBOL_PLAY, on_play, NULL));
     next_buttons[1] = icon_button(parent, WHITE, LV_SYMBOL_NEXT, on_skip, (void *)1);
+    level_bar = new_bar(parent);
+    lv_obj_set_style_bg_color(level_bar, GREY, LV_PART_INDICATOR | LV_STATE_DISABLED);
+    level_minus = text(parent, &lv_font_montserrat_20, GREY);
+    lv_label_set_text(level_minus, LV_SYMBOL_MINUS);
+    level_plus = text(parent, &lv_font_montserrat_20, GREY);
+    lv_label_set_text(level_plus, LV_SYMBOL_PLUS);
     lv_obj_add_event_cb(parent, on_touch, LV_EVENT_ALL, NULL);
 }
 
@@ -465,15 +479,21 @@ static void layout(void)
     if (landscape) { // the page dots take the right edge
         place(play_buttons[0], 164, 8, 142, 92); // text on the left, buttons on the right
         place(next_buttons[0], 164, 106, 142, 58);
-        place(prev_button, 8, 40, 91, 124);
-        place(play_buttons[1], 105, 40, 104, 124);
-        place(next_buttons[1], 215, 40, 91, 124);
+        place(prev_button, 8, 40, 91, 96);
+        place(play_buttons[1], 105, 40, 104, 96);
+        place(next_buttons[1], 215, 40, 91, 96);
+        place(level_minus, 8, 143, 24, 22); // the volume lies the way the finger drags
+        place(level_bar, 38, 149, 238, 10);
+        place(level_plus, 282, 143, 24, 22);
     } else {
         place(play_buttons[0], 8, 150, 156, 88);
         place(next_buttons[0], 8, 244, 156, 60);
-        place(play_buttons[1], 8, 40, 156, 132);
-        place(prev_button, 8, 178, 75, 126);
-        place(next_buttons[1], 89, 178, 75, 126);
+        place(prev_button, 8, 40, 122, 78);
+        place(play_buttons[1], 8, 124, 122, 96);
+        place(next_buttons[1], 8, 226, 122, 78);
+        place(level_plus, 138, 40, 26, 22);
+        place(level_bar, 146, 68, 10, 208);
+        place(level_minus, 138, 282, 26, 22);
     }
 
     for (int i = 0; i < PRESET_COUNT; i++) {
@@ -546,6 +566,7 @@ void ui_show_player(const player_t *p)
     snprintf(song, sizeof song, "%s%s%s", p->artist, p->artist[0] && p->title[0] ? " – " : "", p->title);
     set_text(song_label, song[0] ? song : "Nothing playing");
     show_playing(p->playing);
+    show_muted(p->muted);
 
     if (p->duration > 0) {
         lv_obj_remove_flag(progress_bar, LV_OBJ_FLAG_HIDDEN);

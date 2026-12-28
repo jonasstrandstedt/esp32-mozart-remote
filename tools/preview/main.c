@@ -216,8 +216,8 @@ int main(int argc, char **argv)
         expect("swipe to controls", "");
         snprintf(name, sizeof name, "8-controls-%s", kind);
         save(out, name);
-        int cx[] = {landscape ? 54 : 45, w / 2, landscape ? 266 : 127};
-        int cy[] = {landscape ? 98 : 240, landscape ? 98 : 106, landscape ? 98 : 240};
+        int cx[] = {landscape ? 54 : 69, landscape ? 157 : 69, landscape ? 260 : 69};
+        int cy[] = {landscape ? 88 : 79, landscape ? 88 : 172, landscape ? 88 : 265};
         drag(cx[0], cy[0], cx[0], cy[0]);
         expect("controls: previous", "skip=0 ");
         drag(cx[1], cy[1], cx[1], cy[1]);
@@ -225,6 +225,32 @@ int main(int argc, char **argv)
         ui_show_player(&p);
         drag(cx[2], cy[2], cx[2], cy[2]);
         expect("controls: next", "skip=1 ");
+        // The volume bar: level 40, then just after a drag to 46, then grey while muted.
+        for (int step = 0; step < 3; step++) {
+            if (step == 1) {
+                if (landscape) drag(150, 154, 230, 154);
+                else drag(151, 200, 151, 120);
+                expect("drag on the volume bar", "vol=41 vol=46 ");
+                run(300); // the big number goes away
+            }
+            if (step == 2) {
+                p.muted = true;
+                run(1500);
+                ui_show_player(&p);
+            }
+            snprintf(name, sizeof name, "8-controls-level%d-%s", step, kind);
+            save(out, name);
+            int level = step == 1 ? 46 : 40, ends = 0;
+            uint16_t want = lv_color_to_u16(lv_color_hex(step == 2 ? 0x9A9A9A : 0xFFA53D));
+            for (int i = 5; i < (landscape ? 233 : 203); i++) // from the quiet end
+                if (fb[landscape ? 154 * w + 38 + i : (275 - i) * w + 151] == want) ends = i + 1;
+            int full = landscape ? 238 : 208;
+            bool ok = LV_ABS(ends - full * level / 100) <= 2;
+            printf("%s volume bar shows %d: %d of %d px\n", ok ? "ok  " : "FAIL", level, ends, full);
+            if (!ok) return 1;
+        }
+        p.muted = false;
+        ui_show_player(&p);
         swipe(162, 80, 10, 80, 60);
         lift(0);
         expect_page("fast flick turns one page", 1);
