@@ -11,4 +11,8 @@ add_executable(preview main.c ${ROOT}/main/ui.c ${ROOT}/main/player.c ${CJSON_DI
 target_include_directories(preview PRIVATE ${ROOT}/main ${LVGL_DIR} ${CJSON_DIR})
 target_compile_definitions(preview PRIVATE LV_CONF_SKIP LV_COLOR_DEPTH=16 LV_USE_QRCODE=1
     LV_FONT_MONTSERRAT_20=1 LV_FONT_MONTSERRAT_28=1 LV_FONT_MONTSERRAT_48=1 LV_MEM_SIZE=1048576)
-target_link_libraries(preview m)
+if(MSVC)
+    target_compile_options(preview PRIVATE /utf-8) # the texts have characters such as … and –
+else()
+    target_link_libraries(preview m)
+endif()

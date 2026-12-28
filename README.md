@@ -31,7 +31,13 @@ Older products (ASE platform, about 2014-2020) use another API and don't work.
 
 ### 1. Install the tools
 
-You need [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c6/get-started/) 5.5:
+You need [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32c6/get-started/) 5.5.
+Only Linux has been tried; the steps for macOS and Windows follow Espressif's instructions. Neither
+ESP-IDF nor this project may be in a folder with spaces in its path.
+
+**Linux and macOS**
+
+On a Mac, first run `brew install cmake ninja dfu-util` ([Homebrew](https://brew.sh)). Then on both:
 
     git clone -b v5.5.5 --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf
     ~/esp/esp-idf/install.sh esp32c6
@@ -46,12 +52,27 @@ an older one first in PATH, both when installing and before every build. With
 On Linux your user must be allowed to use the serial port: join the group `uucp` (Arch) or `dialout`
 (Debian, Ubuntu), then log out and in again.
 
+**Windows**
+
+Run Espressif's [ESP-IDF Tools Installer](https://dl.espressif.com/dl/esp-idf/) and choose version 5.5.
+It brings its own Python and Git. Put this project in a short path such as `C:\beomote`, as long paths
+can break the build.
+
 ### 2. Build and install
 
-Connect the board with USB and run this in the project folder:
+Connect the board with USB. On Linux and macOS, open a terminal in the project folder and run:
 
     . ~/esp/esp-idf/export.sh
-    idf.py -p /dev/ttyACM0 flash
+    idf.py -p PORT flash
+
+On Windows, open "ESP-IDF Command Prompt" from the Start menu, go to the project folder and run only
+the second line. Replace `PORT` with the board's port:
+
+| System | Port | How to find it |
+|---|---|---|
+| Linux | `/dev/ttyACM0` | `ls /dev/ttyACM*` |
+| macOS | `/dev/cu.usbmodem` and a number | `ls /dev/cu.usbmodem*` |
+| Windows | `COM3` or another number | Device Manager, under "Ports (COM & LPT)" |
 
 This replaces whatever is on the board. If the board isn't found, hold BOOT while plugging it in.
 Later updates can use `app-flash` instead of `flash`. Both keep the Wi-Fi and other choices.
@@ -112,15 +133,25 @@ The moving bars are only decoration, as the product doesn't send any sound data.
   remote. Guest networks and "client isolation" keep them apart. The remote uses mDNS
   (`_beocore._tcp`), HTTP on port 80 and WebSocket on port 9339.
 - **It loses the connection:** the latest problems are kept on the remote and written to its log at
-  every start, with cause and signal strength: `idf.py -p /dev/ttyACM0 monitor`.
+  every start, with cause and signal strength: `idf.py -p PORT monitor`.
 - **The picture turns the wrong way:** swap or negate `ACCEL_RIGHT` / `ACCEL_UP` in `main/board.c`.
 
 ## Preview on a PC
 
-`tools/preview` draws the screens and checks the touch actions without hardware:
+`tools/preview` draws the screens and checks the touch actions without hardware. It uses
+libraries that the first build of the remote downloads, so do that first, and run this in a terminal
+where ESP-IDF is set up. On Linux and macOS, with a C compiler installed:
 
     cmake -S tools/preview -B /tmp/beomote-preview && cmake --build /tmp/beomote-preview -j
     mkdir -p /tmp/beomote-shots && cd tools/preview && /tmp/beomote-preview/preview /tmp/beomote-shots events.txt presets.json
+
+On Windows (not tried), with Visual Studio's C++ tools installed:
+
+    cmake -S tools\preview -B %TEMP%\beomote-preview
+    cmake --build %TEMP%\beomote-preview --config Release
+    mkdir %TEMP%\beomote-shots
+    cd tools\preview
+    %TEMP%\beomote-preview\Release\preview.exe %TEMP%\beomote-shots events.txt presets.json
 
 The pictures in `docs` come from it, with another song in `events.txt`.
 
