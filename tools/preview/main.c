@@ -89,6 +89,12 @@ static void move(int x1, int y1, int x2, int y2, int ms)
         run(10);
     }
 }
+// The same, given along the direction the pages turn (sideways, or down in landscape) and across it.
+static void swipe(int from, int across1, int to, int across2, int ms)
+{
+    if (w > h) move(across1, from, across2, to, ms);
+    else move(from, across1, to, across2, ms);
+}
 static void lift(int ms)
 {
     down = false;
@@ -101,7 +107,7 @@ static void expect_page(const char *step, int want)
     lv_refr_now(NULL);
     int lit = -1;
     for (int i = 0; i < 3; i++)
-        if (fb[(h - 7) * w + w / 2 - 12 + i * 12] == 0xFFFF) lit = i;
+        if (fb[w > h ? (h / 2 - 12 + i * 12) * w + w - 7 : (h - 7) * w + w / 2 - 12 + i * 12] == 0xFFFF) lit = i;
     bool ok = lit == want && !log_text[0];
     printf("%s %s: page %d %s\n", ok ? "ok  " : "FAIL", step, lit, log_text);
     if (!ok) exit(1);
@@ -176,7 +182,8 @@ int main(int argc, char **argv)
             drag(100, 80, 100, 80);
             expect("page kept when turned", "preset=1 ");
             run(3000);
-            drag(40, 80, 280, 80);
+            swipe(20, 80, 150, 80, 400);
+            lift(600);
             expect("swipe to player", "");
         }
         printf("-- %s\n", kind);
@@ -204,7 +211,8 @@ int main(int argc, char **argv)
         p.playing = false;
         ui_show_player(&p);
 
-        drag(20, 80, w - 20, 80);
+        swipe(20, 80, 150, 80, 400);
+        lift(600);
         expect("swipe to controls", "");
         snprintf(name, sizeof name, "8-controls-%s", kind);
         save(out, name);
@@ -217,35 +225,36 @@ int main(int argc, char **argv)
         ui_show_player(&p);
         drag(cx[2], cy[2], cx[2], cy[2]);
         expect("controls: next", "skip=1 ");
-        move(w - 10, 80, 10, 80, 60);
+        swipe(162, 80, 10, 80, 60);
         lift(0);
         expect_page("fast flick turns one page", 1);
-        move(20, 80, w - 20, 80, 100);
+        swipe(20, 80, 152, 80, 100);
         lift(0);
         expect_page("and back", 0);
-        move(w - 10, 80, w / 2, 80, 100);
+        swipe(162, 80, 86, 80, 100);
         lift(30); // the touch panel loses the finger for a moment
-        move(w / 2, 80, 5, 80, 100);
+        swipe(86, 80, 5, 80, 100);
         lift(0);
         expect_page("interrupted swipe turns one page", 1);
-        move(w - 20, 60, w - 60, 60, 100);
-        move(w - 60, 60, w - 60, 150, 300);
+        swipe(152, 60, 112, 60, 100);
+        swipe(112, 60, 112, 150, 300);
         lift(0);
         expect_page("swipe that wobbles leaves the volume alone", 2);
-        move(20, 60, w - 20, 60, 200);
+        swipe(20, 60, 152, 60, 200);
         lift(0);
         expect_page("back to player", 1);
 
         // Start on the play button: nothing but a still finger may press it.
-        move(play_x, play_y, play_x - 17, play_y, 100);
+        const int along = landscape ? play_y : play_x, across = landscape ? play_x : play_y;
+        swipe(along, across, along - 17, across, 100);
         lift(0);
         expect_page("too short a swipe does nothing", 1);
-        move(play_x, play_y, play_x - 60, play_y, 100);
+        swipe(along, across, along - 48, across, 100);
         lift(60);
-        move(play_x - 60, play_y, play_x - 62, play_y, 60);
+        swipe(along - 48, across, along - 46, across, 60);
         lift(0);
         expect_page("interrupted swipe presses no button", 2);
-        move(20, play_y, 80, play_y, 100);
+        swipe(20, across, 80, across, 100);
         lift(60);
         move(play_x, play_y, play_x, play_y, 60);
         lift(0);
@@ -307,7 +316,8 @@ int main(int argc, char **argv)
         ui_show_player(&p);
         snprintf(name, sizeof name, "7-muted-%s", kind);
         save(out, name);
-        drag(text_x, 110, text_x, 60);
+        if (landscape) drag(60, 110, 110, 110);
+        else drag(text_x, 110, text_x, 60);
         bool unmuted = !strncmp(log_text, "mute=0 vol=", 11) && !strstr(log_text + 1, "mute");
         printf("%s drag while muted       %s\n", unmuted ? "ok  " : "FAIL", log_text);
         if (!unmuted) return 1;
@@ -317,12 +327,12 @@ int main(int argc, char **argv)
         ui_show_player(&p);
         // Start on the play button: only the volume may change.
         for (int dir = 1; dir >= -1; dir -= 2) {
-            int from = landscape ? 86 : 190;
-            finger = (lv_point_t){play_x, from};
+            finger = (lv_point_t){play_x, play_y};
             down = true;
             run(50);
             for (int i = 1; i <= 60; i++) {
-                finger.y = from - dir * i;
+                if (landscape) finger.x = play_x + dir * i;
+                else finger.y = play_y - dir * i;
                 run(20);
             }
             run(50);
@@ -337,12 +347,42 @@ int main(int argc, char **argv)
             while ((at = strstr(at, "vol="))) last = atoi(at += 4);
             bool ok = dir > 0 ? last == 44 : last == 36;
             ok = ok && !strstr(log_text, "play") && !strstr(log_text, "mute");
-            printf("%s drag %s 60 px from play  %s\n", ok ? "ok  " : "FAIL", dir > 0 ? "up  " : "down", log_text);
+            printf("%s drag %s 60 px from play  %s\n", ok ? "ok  " : "FAIL", dir > 0 ? "louder " : "quieter", log_text);
             if (!ok) return 1;
             log_text[0] = 0;
             run(1500); // the Core's level (40) comes back
         }
         expect_page("still on player", 1);
+        // Turning the remote keeps the page, whichever it is.
+        for (int want = 0; want < 3; want++) {
+            swipe(20, 80, 150, 80, 200);
+            lift(600);
+            for (int i = 0; i < want; i++) {
+                swipe(150, 80, 20, 80, 200);
+                lift(600);
+            }
+            expect_page("before turning", want);
+            uint16_t before[W * H];
+            memcpy(before, fb, sizeof fb);
+            for (int i = 0; i < 2; i++) {
+                int old_w = w;
+                w = h, h = old_w;
+                lv_display_set_resolution(d, w, h);
+                ui_set_landscape(w > h);
+                expect_page(i ? "turned back" : "turned", want);
+            }
+            // below the title, which keeps scrolling
+            bool same = !memcmp(before + 150 * w, fb + 150 * w, (h - 150) * w * sizeof *fb);
+            printf("%s same picture after turning back\n", same ? "ok  " : "FAIL");
+            if (!same) return 1;
+            swipe(want == 2 ? 20 : 150, 80, want == 2 ? 150 : 20, 80, 200);
+            lift(600);
+            if (want == 1) {
+                swipe(20, 80, 150, 80, 200);
+                lift(600);
+            }
+        }
+        expect_page("player again", 1);
         ui_show_invite();
         run(2000);
         snprintf(name, sizeof name, "A-invite-%s", kind);
@@ -363,9 +403,11 @@ int main(int argc, char **argv)
         ui_show_player(&p);
         ui_woke();
         expect_page("woken while paused: presets", 2);
-        drag(20, 80, w - 20, 80);
+        swipe(20, 80, 150, 80, 400);
+        lift(600);
         expect_page("swipe away", 1);
-        drag(w - 20, 80, 20, 80);
+        swipe(150, 80, 20, 80, 400);
+        lift(600);
         expect("swipe to presets", "");
         p.playing = true;
         ui_show_player(&p);

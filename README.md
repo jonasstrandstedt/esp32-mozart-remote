@@ -65,16 +65,18 @@ With a single product on the network the remote just uses it. With several it as
 
 ## Using it
 
-There are three pages. One swipe turns one page, however far or fast.
+There are three pages. One swipe turns one page, however far or fast. Held upright (portrait) they lie
+side by side; held sideways (landscape) they lie above each other, so you swipe up and down.
 
 | Page | |
 |---|---|
-| Left | Large previous, play/pause and next |
+| Left / top | Large previous, play/pause and next |
 | Middle (shown first) | Song, artist, source and progress, with play/pause and next |
-| Right | The product's four presets |
+| Right / bottom | The product's four presets |
 
-- **Volume:** drag up or down on the left or middle page, also on the buttons. It moves relative to
-  your finger, so a touch never jumps to a loud level. If the product is muted, the middle page says
+- **Volume:** drag along the long side of the screen: up and down in portrait, right (louder) and left
+  in landscape. It works on every page but the presets, also on the buttons. It moves relative to your
+  finger, so a touch never jumps to a loud level. If the product is muted, the middle page says
   so, and changing the volume unmutes it.
 - **Change product or accent color:** hold a finger on the song for a second. Tap the current product
   (the one with a dot) to close the list.

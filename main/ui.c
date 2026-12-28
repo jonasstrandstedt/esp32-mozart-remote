@@ -50,7 +50,7 @@ static int accent;
 static player_t shown;
 
 static bool landscape;
-enum { PAGE_CONTROLS, PAGE_PLAYER, PAGE_PRESETS, PAGE_COUNT }; // left to right
+enum { PAGE_CONTROLS, PAGE_PLAYER, PAGE_PRESETS, PAGE_COUNT }; // left to right, or top to bottom in landscape
 static int page = PAGE_PLAYER;
 
 static lv_obj_t *pages, *controls_page, *player_page, *presets_page;
@@ -243,16 +243,23 @@ static void show_page(int new_page)
         lv_obj_set_style_bg_color(dots[i], i == page ? WHITE : lv_color_hex(0x505050), 0);
 }
 
+static void scroll_to_page(lv_anim_enable_t animate)
+{
+    lv_obj_scroll_to(pages, landscape ? 0 : page * SHORT, landscape ? page * SHORT : 0, animate);
+}
+
 static void go_to_page(int new_page, lv_anim_enable_t animate)
 {
     presets_offered = false;
     if (new_page == page) return;
     show_page(new_page);
-    lv_obj_scroll_to_x(pages, page * lv_obj_get_width(pages), animate);
+    scroll_to_page(animate);
 }
 
 // A touch is a tap, a volume drag or a swipe; the first clear movement decides, and it stays that
 // until the next touch. A swipe turns one page however far or fast the finger moves.
+// The volume follows the screen's long side, which gives it the most room, and the pages turn along
+// the short one: in portrait up/down and sideways, in landscape the other way around.
 // The volume moves relative to the finger, so no touch ever jumps to a loud level.
 static void on_touch(lv_event_t *e)
 {
@@ -274,21 +281,23 @@ static void on_touch(lv_event_t *e)
     case LV_EVENT_PRESSING: {
         if (!vol.pressed) break;
         int right = point.x - vol.start.x, up = vol.start.y - point.y;
-        if (LV_ABS(right) > TAP_MOVE || LV_ABS(up) > TAP_MOVE) moved = true;
+        int louder = landscape ? right : up;  // along the long side
+        int back = landscape ? -up : right;   // along the short side, towards the previous page
+        if (LV_ABS(louder) > TAP_MOVE || LV_ABS(back) > TAP_MOVE) moved = true;
         if (gesture == GESTURE_NONE) {
-            if (LV_ABS(right) >= SWIPE_START && LV_ABS(right) > LV_ABS(up)) {
+            if (LV_ABS(back) >= SWIPE_START && LV_ABS(back) > LV_ABS(louder)) {
                 gesture = GESTURE_SWIPE;
-                go_to_page(LV_CLAMP(0, page + (right > 0 ? -1 : 1), PAGE_COUNT - 1), LV_ANIM_ON);
-            } else if (page != PAGE_PRESETS && LV_ABS(up) >= DRAG_START && LV_ABS(up) > 2 * LV_ABS(right)) {
+                go_to_page(LV_CLAMP(0, page + (back > 0 ? -1 : 1), PAGE_COUNT - 1), LV_ANIM_ON);
+            } else if (page != PAGE_PRESETS && LV_ABS(louder) >= DRAG_START && LV_ABS(louder) > 2 * LV_ABS(back)) {
                 gesture = GESTURE_VOLUME;
                 vol.start = point; // start from here, so the volume doesn't jump
-                up = 0;
+                louder = 0;
                 lv_obj_remove_flag(volume_popup, LV_OBJ_FLAG_HIDDEN);
             }
         }
         if (gesture != GESTURE_NONE) last_contact = lv_tick_get();
         if (gesture != GESTURE_VOLUME) break;
-        vol.level = LV_CLAMP(0, vol.start_level + up / VOLUME_PIXELS_PER_STEP, 100);
+        vol.level = LV_CLAMP(0, vol.start_level + louder / VOLUME_PIXELS_PER_STEP, 100);
         show_volume(vol.level);
         if (lv_tick_elaps(vol.last_send) >= VOLUME_SEND_MS) send_volume();
         break;
@@ -440,25 +449,25 @@ static void layout(void)
     const int text_w = landscape ? 148 : SHORT - 2 * MARGIN;
 
     lv_obj_set_size(pages, w, h);
-    place(controls_page, PAGE_CONTROLS * w, 0, w, h);
-    place(player_page, PAGE_PLAYER * w, 0, w, h);
-    place(presets_page, PAGE_PRESETS * w, 0, w, h);
+    lv_obj_t *const in_order[PAGE_COUNT] = {controls_page, player_page, presets_page};
+    for (int i = 0; i < PAGE_COUNT; i++) place(in_order[i], landscape ? 0 : i * w, landscape ? i * h : 0, w, h);
 
-    place(source_label, MARGIN, 10, text_w, 18);
-    place(title_label, MARGIN, 32, text_w, lv_font_get_line_height(&font_text_22));
-    place(artist_label, MARGIN, 62, text_w, 18);
+    const int top = landscape ? 18 : 10;
+    place(source_label, MARGIN, top, text_w, 18);
+    place(title_label, MARGIN, top + 22, text_w, lv_font_get_line_height(&font_text_22));
+    place(artist_label, MARGIN, top + 52, text_w, 18);
     const int vis_w = VIS_BARS * VIS_PITCH - VIS_GAP;
-    place(visualizer, MARGIN + (text_w - vis_w) / 2, 90, vis_w, VIS_HEIGHT);
-    place(progress_bar, MARGIN, 138, text_w, 3);
+    place(visualizer, MARGIN + (text_w - vis_w) / 2, top + 80, vis_w, VIS_HEIGHT);
+    place(progress_bar, MARGIN, top + 128, text_w, 3);
 
-    place(song_label, MARGIN, 10, w - 2 * MARGIN, lv_font_get_line_height(&font_text_18));
+    place(song_label, MARGIN, 10, landscape ? 298 : text_w, lv_font_get_line_height(&font_text_18));
 
-    if (landscape) {
-        place(play_buttons[0], 164, 8, 148, 86); // text on the left, buttons on the right
-        place(next_buttons[0], 164, 100, 148, 56);
-        place(prev_button, 8, 40, 92, 116);
-        place(play_buttons[1], 106, 40, 108, 116);
-        place(next_buttons[1], 220, 40, 92, 116);
+    if (landscape) { // the page dots take the right edge
+        place(play_buttons[0], 164, 8, 142, 92); // text on the left, buttons on the right
+        place(next_buttons[0], 164, 106, 142, 58);
+        place(prev_button, 8, 40, 91, 124);
+        place(play_buttons[1], 105, 40, 104, 124);
+        place(next_buttons[1], 215, 40, 91, 124);
     } else {
         place(play_buttons[0], 8, 150, 156, 88);
         place(next_buttons[0], 8, 244, 156, 60);
@@ -468,15 +477,18 @@ static void layout(void)
     }
 
     for (int i = 0; i < PRESET_COUNT; i++) {
-        if (landscape) place(preset_buttons[i], 8 + (i % 2) * 156, 8 + (i / 2) * 77, 148, 71);
+        if (landscape) place(preset_buttons[i], 8 + (i % 2) * 152, 8 + (i / 2) * 81, 146, 75);
         else place(preset_buttons[i], 8, 8 + i * 74, 156, 68);
-        lv_obj_set_width(preset_labels[i], (landscape ? 148 : 156) - 38);
+        lv_obj_set_width(preset_labels[i], (landscape ? 146 : 156) - 38);
         lv_obj_align(preset_labels[i], LV_ALIGN_LEFT_MID, 32, 0);
     }
-    for (int i = 0; i < PAGE_COUNT; i++) lv_obj_set_pos(dots[i], w / 2 - 15 + i * 12, h - 10);
+    for (int i = 0; i < PAGE_COUNT; i++) {
+        int along = SHORT / 2 - 15 + i * 12; // the dots lie in the direction the pages turn
+        lv_obj_set_pos(dots[i], landscape ? w - 10 : along, landscape ? along : h - 10);
+    }
 
     lv_obj_update_layout(pages);
-    lv_obj_scroll_to_x(pages, page * w, LV_ANIM_OFF);
+    scroll_to_page(LV_ANIM_OFF);
 }
 
 void ui_set_landscape(bool on)
