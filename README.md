@@ -57,10 +57,14 @@ On Linux your user must be allowed to use the serial port: join the group `uucp`
 **Windows**
 
 Run Espressif's [ESP-IDF Tools Installer](https://dl.espressif.com/dl/esp-idf/) and choose version 5.5.
-It brings its own Python and Git. Put this project in a short path such as `C:\esp32-mozart-remote`, as long paths
-can break the build.
+It brings its own Python and Git. Keep this project in a short path such as `C:\esp32-mozart-remote`,
+as long paths can break the build.
 
-### 2. Build and install
+### 2. Download, build and install
+
+Download the project:
+
+    git clone https://github.com/jonasstrandstedt/esp32-mozart-remote.git
 
 Connect the board with USB. On Linux and macOS, open a terminal in the project folder and run:
 
@@ -95,15 +99,10 @@ With a single product on the network the remote just uses it. With several it as
 There are three pages. One swipe turns one page, however far or fast. Held upright (portrait) they lie
 side by side; held sideways (landscape) they lie above each other, so you swipe up and down.
 
-| Left / top | Middle | Right / bottom |
+| Left / top | Middle (shown first) | Right / bottom |
 |---|---|---|
 | ![Large previous, play and next buttons next to a volume bar](docs/controls.png) | ![Song, artist, moving bars, and play and next buttons](docs/playing.png) | ![Four presets](docs/presets.png) |
-
-| Page | |
-|---|---|
-| Left / top | Large previous, play/pause and next, and the current volume |
-| Middle (shown first) | Song, artist, source and progress, with play/pause and next |
-| Right / bottom | The product's four presets |
+| Large previous, play/pause and next, and the current volume | Song, artist, source and progress, with play/pause and next | The product's four presets |
 
 - **Volume:** drag along the long side of the screen: up and down in portrait, right (louder) and left
   in landscape. It works on every page but the presets, also on the buttons. It moves relative to your
