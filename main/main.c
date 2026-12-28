@@ -17,8 +17,8 @@
 #define BRIGHT 80
 #define DIMMED 5
 #define DIM_AFTER_MS 60000
-#define DARK_AFTER_MS 120000
-#define INVITE_EVERY_MS 120000
+#define REST_AFTER_MS 120000 // then the screensaver, or dark if nothing plays
+#define SAVER_LIGHT 20
 #define INVITE_LIGHT 20
 #define HICCUP_MS 6000
 #define HINT_AFTER_MS 10000 // what to do if searching takes this long
@@ -29,8 +29,9 @@
 // Guarded by the LVGL lock, like the UI itself.
 static player_t player;
 static bool connected, was_connected;
-static uint32_t lost_at, moved_at, invited_at, played_at;
-static lv_obj_t *dark_shield;
+static uint32_t lost_at, invited_at, played_at;
+static enum { LIT, DIM, SAVER, DARK } light;
+static lv_obj_t *shield;
 static bool inviting;
 
 static void show_status(const char *text)
@@ -128,63 +129,77 @@ static void on_command_failed(void)
     lvgl_port_unlock();
 }
 
-static void on_dark_touch(lv_event_t *e)
+static void on_shield_touch(lv_event_t *e)
 {
-    lv_obj_delete_async(dark_shield);
-    dark_shield = NULL;
+    lv_obj_delete_async(shield);
+    shield = NULL;
 }
 
-// In the dark with nothing playing: a short, faint animation every now and then.
-static void invite(void)
+static bool music_plays(void)
 {
-    uint32_t t = lv_tick_elaps(invited_at);
-    if (t >= INVITE_EVERY_MS && connected && !player.playing) {
-        invited_at = lv_tick_get();
-        t = 0;
+    return connected && player.playing;
+}
+
+// Lifting the remote wakes it, except in the dark with nothing playing: then it only shows a short,
+// faint animation, as nobody may have meant to touch it.
+static void on_motion(void)
+{
+    if (light != DARK || !connected || player.playing) {
+        lv_display_trigger_activity(NULL);
+    } else if (!inviting) {
         inviting = true;
+        invited_at = lv_tick_get();
         ui_show_invite();
         ESP_LOGI("light", "invite");
     }
+}
+
+static void light_invite(void)
+{
     if (!inviting) return;
+    uint32_t t = lv_tick_elaps(invited_at);
     inviting = t < UI_INVITE_MS;
     int fade = LV_MIN(t, UI_INVITE_MS - LV_MIN(t, UI_INVITE_MS)); // up from 0 and back
     board_backlight(LV_MIN(fade * INVITE_LIGHT / 1000, INVITE_LIGHT));
 }
 
-// Dims when unused, then goes dark unless music plays. Lifting the remote or touching it brightens it again.
-// A touch while dimmed also works as usual, but in the dark, when no button can be seen, it only
+// Dims when unused. Then the song passes by in large letters while music plays; otherwise it goes
+// dark. A touch while dimmed also works as usual, but later, when no button can be seen, it only
 // wakes: a shield over everything takes that one touch.
 static void light_timer(lv_timer_t *t)
 {
-    static enum { LIT, DIM, DARK } light;
-    uint32_t idle = LV_MIN(lv_display_get_inactive_time(NULL), lv_tick_elaps(moved_at));
-    if (connected && player.playing) played_at = lv_tick_get();
-    bool dark = LV_MIN(idle, lv_tick_elaps(played_at)) >= DARK_AFTER_MS;
-    int wanted = dark ? DARK : idle >= DIM_AFTER_MS ? DIM : LIT;
+    uint32_t idle = lv_display_get_inactive_time(NULL);
+    if (music_plays()) played_at = lv_tick_get();
+    int wanted = LIT;
+    if (idle >= REST_AFTER_MS) {
+        // A pause doesn't end the screensaver at once.
+        bool pause = light == SAVER && lv_tick_elaps(played_at) < REST_AFTER_MS;
+        wanted = music_plays() || pause ? SAVER : DARK;
+    } else if (idle >= DIM_AFTER_MS) {
+        wanted = DIM;
+    }
     if (wanted == light) {
-        if (light == DARK) invite();
+        if (light == DARK) light_invite();
         return;
     }
-    if (light == DARK) {
-        ESP_LOGI("light", "woken by %s",
-                 idle >= DIM_AFTER_MS ? "music" : lv_tick_elaps(moved_at) < 1000 ? "motion" : "touch");
-        ui_woke();
-        inviting = false;
-    }
-    invited_at = lv_tick_get();
-    if (wanted == DARK) ESP_LOGI("light", "dark");
+    static const char *const NAMES[] = {"lit", "dim", "screensaver", "dark"};
+    ESP_LOGI("light", "%s", NAMES[wanted]);
+    if (wanted == SAVER) ui_show_saver();
+    else if (wanted == DARK) ui_show_dark();
+    else if (light >= SAVER) ui_woke();
+    inviting = false;
     light = wanted;
-    board_backlight(light == DARK ? 0 : light == DIM ? DIMMED : BRIGHT);
+    board_backlight((int[]){BRIGHT, DIMMED, SAVER_LIGHT, 0}[light]);
 
     lv_indev_t *touch = lv_indev_get_next(NULL);
-    if (light == DARK && !dark_shield) {
-        dark_shield = lv_obj_create(lv_layer_sys());
-        lv_obj_remove_style_all(dark_shield);
-        lv_obj_set_size(dark_shield, LV_PCT(100), LV_PCT(100));
-        lv_obj_remove_flag(dark_shield, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_event_cb(dark_shield, on_dark_touch, LV_EVENT_RELEASED, NULL);
-    } else if (light != DARK && dark_shield && lv_indev_get_state(touch) != LV_INDEV_STATE_PRESSED) {
-        on_dark_touch(NULL); // lifted, not touched
+    if (light >= SAVER && !shield) {
+        shield = lv_obj_create(lv_layer_sys());
+        lv_obj_remove_style_all(shield);
+        lv_obj_set_size(shield, LV_PCT(100), LV_PCT(100));
+        lv_obj_remove_flag(shield, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(shield, on_shield_touch, LV_EVENT_RELEASED, NULL);
+    } else if (light < SAVER && shield && lv_indev_get_state(touch) != LV_INDEV_STATE_PRESSED) {
+        on_shield_touch(NULL); // lifted, not touched
     }
 }
 
@@ -193,7 +208,7 @@ static void turn_timer(lv_timer_t *t)
 {
     static int current, candidate, seen;
     int turns = board_read_turns();
-    if (board_moved()) moved_at = lv_tick_get();
+    if (board_moved()) on_motion();
     if (turns < 0 || turns == current) {
         seen = 0;
         return;

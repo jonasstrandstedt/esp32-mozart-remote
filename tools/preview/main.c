@@ -113,6 +113,15 @@ static void expect_page(const char *step, int want)
     if (!ok) exit(1);
 }
 
+// The first column that isn't black, or -1: how far the screensaver has come.
+static int leftmost_text(void)
+{
+    for (int x = 0; x < w; x++)
+        for (int y = 0; y < h; y++)
+            if (fb[y * w + x]) return x;
+    return -1;
+}
+
 // Do the visualizer's bars change within half a second?
 static bool bars_move(void)
 {
@@ -409,12 +418,67 @@ int main(int argc, char **argv)
             }
         }
         expect_page("player again", 1);
+        p.playing = true;
+        ui_show_player(&p);
+        swipe(150, 80, 20, 80, 400);
+        lift(600);
+        ui_show_saver();
+        int first = -1, x1, x2;
+        for (int t = 0; t < 1000 && first < 0; t += 10) {
+            run(10);
+            lv_refr_now(NULL);
+            if (leftmost_text() >= 0) first = t;
+        }
+        run(500);
+        lv_refr_now(NULL);
+        x1 = leftmost_text();
+        run(300);
+        lv_refr_now(NULL);
+        x2 = leftmost_text();
+        bool passes = first >= 0 && x1 - x2 > 25 && x1 - x2 < 41;
+        printf("%s saver: text after %d ms, then from x %d to %d in 300 ms\n", passes ? "ok  " : "FAIL", first, x1, x2);
+        if (!passes) return 1;
+        run(landscape ? 2500 : 1500);
+        snprintf(name, sizeof name, "D-saver-title-%s", kind);
+        save(out, name);
+        p.progress++;
+        ui_show_player(&p);
+        lv_refr_now(NULL);
+        bool kept = leftmost_text() >= 0 && leftmost_text() < 20;
+        player_t other = p;
+        strcpy(other.title, "Ååh");
+        strcpy(other.artist, "Édith Ñandú");
+        ui_show_player(&other);
+        lv_refr_now(NULL);
+        bool restarted = leftmost_text() < 0 || leftmost_text() > w - 20;
+        printf("%s saver: goes on with the same song, starts over with another\n", kept && restarted ? "ok  " : "FAIL");
+        if (!kept || !restarted) return 1;
+        run(landscape ? 4000 : 2600);
+        snprintf(name, sizeof name, "D-saver-artist-%s", kind);
+        save(out, name);
+        ui_show_player(&p);
+        ui_woke();
+        expect_page("woken from saver on presets: player", 1);
+        swipe(20, 80, 150, 80, 400);
+        lift(600);
+        ui_show_saver();
+        run(1000);
+        p.playing = false;
+        ui_show_player(&p);
+        ui_woke();
+        expect_page("woken from saver on controls, paused: stays", 0);
+        swipe(150, 80, 20, 80, 400);
+        lift(600);
+        ui_show_saver();
+        run(500);
+        ui_show_dark();
         ui_show_invite();
         run(2000);
         snprintf(name, sizeof name, "A-invite-%s", kind);
         save(out, name);
         run(UI_INVITE_MS);
         expect_page("invite ends by itself", 1);
+        ui_show_dark();
         ui_show_invite();
         run(1000);
         ui_woke();
@@ -427,8 +491,9 @@ int main(int argc, char **argv)
         expect_page("woken while playing: stays", 1);
         p.playing = false;
         ui_show_player(&p);
+        ui_show_dark();
         ui_woke();
-        expect_page("woken while paused: presets", 2);
+        expect_page("woken from the dark, paused: presets", 2);
         swipe(20, 80, 150, 80, 400);
         lift(600);
         expect_page("swipe away", 1);

@@ -83,9 +83,15 @@ side by side; held sideways (landscape) they lie above each other, so you swipe 
 - **Portrait or landscape:** the picture turns with the remote; lying flat keeps the last one.
 - **Change Wi-Fi:** hold the BOOT button for 3 seconds while it is running.
 
-The screen dims after a minute. With nothing playing it goes dark after two, and then shows a faint
-animation every other minute. Lift or touch the remote to wake it; if there is still nothing playing it
-opens the presets, and the middle page comes back when music starts.
+When nobody uses it, the screen dims after a minute. After two minutes:
+
+- **While music plays** the title and artist pass by in large letters, to be read from across the room
+  (easiest in landscape). Lift or touch the remote to get the controls back.
+- **With nothing playing** the screen is black. Moving the remote shows a faint "Some music?" for ten
+  seconds, and a touch opens the presets. The middle page comes back when music starts.
+
+The touch that wakes the remote does nothing else. The times and light levels are at the top of
+`main/main.c`.
 
 The moving bars are only decoration, as the product doesn't send any sound data.
 

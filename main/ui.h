@@ -27,9 +27,12 @@ void ui_show_setup(const char *ssid, const char *password);  // full screen with
 void ui_show_device_search(void);
 void ui_show_devices(const device_t *list, int count, const char *current);
 
-// The dark screen: a short animation that invites to play something, and what to do on waking up.
-#define UI_INVITE_MS 15000
-void ui_show_invite(void);
-void ui_woke(void);
+// While nobody uses the remote: the song in large letters while music plays, or a dark screen with a
+// short animation that invites to play something.
+#define UI_INVITE_MS 10000
+void ui_show_saver(void);
+void ui_show_dark(void);
+void ui_show_invite(void); // while dark
+void ui_woke(void);        // back to normal
 
 void ui_toast(const char *text);                             // short notice over the player

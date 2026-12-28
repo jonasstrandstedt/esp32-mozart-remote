@@ -8,6 +8,8 @@
 LV_FONT_DECLARE(font_text_14);
 LV_FONT_DECLARE(font_text_18);
 LV_FONT_DECLARE(font_text_22);
+LV_FONT_DECLARE(font_text_64);
+LV_FONT_DECLARE(font_text_96);
 
 #define WHITE lv_color_white()
 #define GREY lv_color_hex(0x9A9A9A)
@@ -36,6 +38,8 @@ static const uint32_t ACCENTS[] = {0xFFA53D, 0xFF7A66, 0xFF86BC, 0xB9A0FF, 0x62B
 #define INVITE_BARS 7
 #define INVITE_PITCH 16
 #define INVITE_HEIGHT 80
+
+#define SAVER_SPEED 110 // pixels per second
 
 #define VIS_BARS 8
 #define VIS_PITCH 8
@@ -66,6 +70,8 @@ static lv_obj_t *dots[PAGE_COUNT];
 static lv_obj_t *overlay, *toast;
 static lv_obj_t *status_label, *hint_label; // in the overlay, or NULL
 static lv_obj_t *invite;                    // shown now and then while asleep, or NULL
+static lv_obj_t *saver, *saver_row, *saver_title, *saver_artist; // the song in large letters, or NULL
+static bool dark;                           // asleep with nothing playing
 static lv_obj_t *picker;                    // the list of devices, or NULL
 static device_t devices[DEVICES_MAX];
 #define PICKER_AGAIN -1
@@ -359,6 +365,8 @@ static void on_visualizer(lv_timer_t *t)
     }
 }
 
+static void update_saver(bool restart); // see "asleep" below
+
 /* ---------- screens ---------- */
 
 static lv_obj_t *new_bar(lv_obj_t *parent)
@@ -516,6 +524,7 @@ void ui_set_landscape(bool on)
     if (landscape == on) return;
     landscape = on;
     layout();
+    update_saver(true);
 }
 
 void ui_init(const ui_actions_t *actions)
@@ -567,6 +576,7 @@ void ui_show_player(const player_t *p)
     set_text(song_label, song[0] ? song : "Nothing playing");
     show_playing(p->playing);
     show_muted(p->muted);
+    update_saver(false);
 
     if (p->duration > 0) {
         lv_obj_remove_flag(progress_bar, LV_OBJ_FLAG_HIDDEN);
@@ -812,14 +822,86 @@ static bool has_presets(void)
     return false;
 }
 
+static void move_saver(void *row, int32_t x)
+{
+    lv_obj_set_x(row, x);
+}
+
+// The song passes from right to left, over and over. It starts from the right when it changes.
+static void update_saver(bool restart)
+{
+    if (!saver) return;
+    const char *title = shown.title[0] ? shown.title : shown.source;
+    if (!restart && !strcmp(lv_label_get_text(saver_title), title) &&
+        !strcmp(lv_label_get_text(saver_artist), shown.artist)) return;
+    set_text(saver_title, title);
+    set_text(saver_artist, shown.artist);
+    lv_obj_set_style_text_font(saver_row, landscape ? &font_text_96 : &font_text_64, 0);
+    lv_obj_update_layout(saver);
+
+    int from = lv_obj_get_width(saver), to = -lv_obj_get_width(saver_row);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, saver_row);
+    lv_anim_set_exec_cb(&a, move_saver); // replaces the one that is running
+    lv_anim_set_values(&a, from, to);
+    lv_anim_set_duration(&a, (from - to) * 1000 / SAVER_SPEED);
+    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_start(&a);
+}
+
+static void remove_saver(void)
+{
+    if (saver) lv_obj_delete(saver); // also ends its animation
+    saver = NULL;
+}
+
+static void remove_invite(void)
+{
+    if (invite) lv_obj_delete(invite);
+    invite = NULL;
+}
+
+void ui_show_saver(void)
+{
+    remove_saver();
+    remove_invite();
+    dark = false;
+    saver = plain(lv_layer_top(), 0, 0, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(saver, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(saver, LV_OPA_COVER, 0);
+    saver_row = plain(saver, 0, 0, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_align(saver_row, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_set_flex_flow(saver_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(saver_row, 48, 0);
+    saver_title = text(saver_row, &font_text_64, WHITE);
+    saver_artist = tint(text(saver_row, &font_text_64, WHITE), 0);
+    // The size comes from the row.
+    lv_obj_remove_local_style_prop(saver_title, LV_STYLE_TEXT_FONT, 0);
+    lv_obj_remove_local_style_prop(saver_artist, LV_STYLE_TEXT_FONT, 0);
+    update_saver(true);
+}
+
+void ui_show_dark(void)
+{
+    remove_saver();
+    dark = true;
+}
+
 void ui_woke(void)
 {
-    if (invite) lv_obj_delete(invite); // also ends its animation
-    invite = NULL;
-    // With nothing playing, the next thing wanted is probably something to start.
-    if (shown.playing || overlay || picker || !has_presets()) return;
-    go_to_page(PAGE_PRESETS, LV_ANIM_OFF);
-    presets_offered = true;
+    bool was_dark = dark, was_saver = saver != NULL;
+    dark = false;
+    remove_saver();
+    remove_invite();
+    if (overlay || picker) return;
+    if (was_saver) {
+        if (page == PAGE_PRESETS) go_to_page(PAGE_PLAYER, LV_ANIM_OFF);
+    } else if (was_dark && !shown.playing && has_presets()) {
+        // With nothing playing, the next thing wanted is probably something to start.
+        go_to_page(PAGE_PRESETS, LV_ANIM_OFF);
+        presets_offered = true;
+    }
 }
 
 // A wave through the bars that swells and sinks once. t runs from 0 to 1000.
@@ -844,7 +926,7 @@ static void end_invite(lv_anim_t *a)
 
 void ui_show_invite(void)
 {
-    if (invite) return;
+    remove_invite();
     invite = plain(lv_layer_top(), 0, 0, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(invite, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(invite, LV_OPA_COVER, 0);

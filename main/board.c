@@ -107,7 +107,7 @@ static void display_init(void)
     const lvgl_port_display_cfg_t disp_cfg = {
         .io_handle = io,
         .panel_handle = panel,
-        .buffer_size = LCD_W * 40,
+        .buffer_size = LCD_H * 60, // smaller makes the large letters of the screensaver slow
         .double_buffer = true,
         .hres = LCD_W,
         .vres = LCD_H,
