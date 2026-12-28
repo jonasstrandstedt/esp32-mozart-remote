@@ -1,4 +1,4 @@
-// Beomote: a small touch remote for B&O Mozart products such as the Beoconnect Core.
+// esp32-mozart-remote: a small touch remote for B&O Mozart products such as the Beoconnect Core.
 #include <stdio.h>
 
 #include "board.h"

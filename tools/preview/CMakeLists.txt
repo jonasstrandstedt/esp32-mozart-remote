@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(beomote_preview C)
+project(esp32-mozart-remote-preview C)
 set(CMAKE_BUILD_TYPE Release)
 set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 set(LVGL_DIR ${ROOT}/managed_components/lvgl__lvgl CACHE PATH "LVGL source")

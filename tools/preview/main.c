@@ -151,7 +151,7 @@ int main(int argc, char **argv)
     lv_timer_set_period(lv_indev_get_read_timer(in), 15); // as in main/board.c
 
     ui_init(&(ui_actions_t){a_play, a_skip, a_volume, a_mute, a_preset, a_find, a_choose, a_accent});
-    ui_show_setup("Beomote", "k7wm3xpa");
+    ui_show_setup("esp32-mozart-remote", "k7wm3xpa");
     save(out, "1-setup");
     ui_show_status("Searching…", "");
     save(out, "2-searching");

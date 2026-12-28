@@ -24,9 +24,9 @@ static uint16_t network_count = MAX_NETWORKS;
 
 static const char PAGE_TOP[] =
     "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
-    "<title>Beomote</title><style>body{font:18px system-ui;max-width:24em;margin:2em auto;padding:0 1em}"
+    "<title>esp32-mozart-remote</title><style>body{font:18px system-ui;max-width:24em;margin:2em auto;padding:0 1em}"
     "input,button{font:inherit;width:100%;box-sizing:border-box;padding:.6em;margin:.3em 0 1em}</style>"
-    "<h1>Beomote</h1><form method=post action=/save><label>Wi-Fi network (2.4 GHz)"
+    "<h1>esp32-mozart-remote</h1><form method=post action=/save><label>Wi-Fi network (2.4 GHz)"
     "<input name=ssid list=nets maxlength=32 required autocapitalize=off autocorrect=off>"
     "</label><datalist id=nets>";
 static const char PAGE_BOTTOM[] =
@@ -120,7 +120,7 @@ static esp_err_t redirect(httpd_req_t *req, httpd_err_code_t err)
 {
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
-    return httpd_resp_sendstr(req, "Beomote setup"); // iOS wants a non-empty body
+    return httpd_resp_sendstr(req, "esp32-mozart-remote setup"); // iOS wants a non-empty body
 }
 
 // Answers every A question with 192.168.4.1.
@@ -166,7 +166,7 @@ void portal_start(char ssid[33], char password[16])
     static const char letters[] = "abcdefghjkmnpqrstuvwxyz23456789";
     for (int i = 0; i < 8; i++) password[i] = letters[esp_random() % (sizeof letters - 1)];
     password[8] = '\0';
-    strcpy(ssid, "Beomote");
+    strcpy(ssid, "esp32-mozart-remote");
 
     esp_netif_create_default_wifi_ap(); // 192.168.4.1
     wifi_config_t cfg = {.ap = {.max_connection = 2, .authmode = WIFI_AUTH_WPA2_PSK}};

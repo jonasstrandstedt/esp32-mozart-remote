@@ -1,4 +1,4 @@
-# Beomote
+# esp32-mozart-remote
 
 A small touch remote for Bang & Olufsen speakers and streamers, running on a cheap ESP32 board with a
 1.47" screen. It shows what is playing and controls playback, volume and presets. It talks directly
@@ -55,7 +55,7 @@ On Linux your user must be allowed to use the serial port: join the group `uucp`
 **Windows**
 
 Run Espressif's [ESP-IDF Tools Installer](https://dl.espressif.com/dl/esp-idf/) and choose version 5.5.
-It brings its own Python and Git. Put this project in a short path such as `C:\beomote`, as long paths
+It brings its own Python and Git. Put this project in a short path such as `C:\esp32-mozart-remote`, as long paths
 can break the build.
 
 ### 2. Build and install
@@ -77,7 +77,7 @@ the second line. Replace `PORT` with the board's port:
 This replaces whatever is on the board. If the board isn't found, hold BOOT while plugging it in.
 Later updates can use `app-flash` instead of `flash`. Both keep the Wi-Fi and other choices.
 If the project is in a synced folder such as Dropbox, keep the build elsewhere with
-`-B ~/.cache/beomote/build`.
+`-B ~/.cache/esp32-mozart-remote/build`.
 
 ### 3. Connect it to your Wi-Fi
 
@@ -142,16 +142,16 @@ The moving bars are only decoration, as the product doesn't send any sound data.
 libraries that the first build of the remote downloads, so do that first, and run this in a terminal
 where ESP-IDF is set up. On Linux and macOS, with a C compiler installed:
 
-    cmake -S tools/preview -B /tmp/beomote-preview && cmake --build /tmp/beomote-preview -j
-    mkdir -p /tmp/beomote-shots && cd tools/preview && /tmp/beomote-preview/preview /tmp/beomote-shots events.txt presets.json
+    cmake -S tools/preview -B /tmp/esp32-mozart-remote-preview && cmake --build /tmp/esp32-mozart-remote-preview -j
+    mkdir -p /tmp/esp32-mozart-remote-shots && cd tools/preview && /tmp/esp32-mozart-remote-preview/preview /tmp/esp32-mozart-remote-shots events.txt presets.json
 
 On Windows (not tried), with Visual Studio's C++ tools installed:
 
-    cmake -S tools\preview -B %TEMP%\beomote-preview
-    cmake --build %TEMP%\beomote-preview --config Release
-    mkdir %TEMP%\beomote-shots
+    cmake -S tools\preview -B %TEMP%\esp32-mozart-remote-preview
+    cmake --build %TEMP%\esp32-mozart-remote-preview --config Release
+    mkdir %TEMP%\esp32-mozart-remote-shots
     cd tools\preview
-    %TEMP%\beomote-preview\Release\preview.exe %TEMP%\beomote-shots events.txt presets.json
+    %TEMP%\esp32-mozart-remote-preview\Release\preview.exe %TEMP%\esp32-mozart-remote-shots events.txt presets.json
 
 The pictures in `docs` come from it, with another song in `events.txt`.
 
