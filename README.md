@@ -102,7 +102,7 @@ side by side; held sideways (landscape) they lie above each other, so you swipe 
 | Left / top | Middle (shown first) | Right / bottom |
 |---|---|---|
 | ![Large previous, play and next buttons next to a volume bar](docs/controls.png) | ![Song, artist, moving bars, and play and next buttons](docs/playing.png) | ![Four presets](docs/presets.png) |
-| Large previous, play/pause and next, and the current volume | Song, artist, source and progress, with play/pause and next | The product's four presets |
+| Large buttons and the volume | The song, play/pause and next | The product's four presets |
 
 - **Volume:** drag along the long side of the screen: up and down in portrait, right (louder) and left
   in landscape. It works on every page but the presets, also on the buttons. It moves relative to your
