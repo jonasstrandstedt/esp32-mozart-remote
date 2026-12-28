@@ -4,6 +4,8 @@ A small touch remote for Bang & Olufsen speakers and streamers, running on a che
 1.47" screen. It shows what is playing and controls playback, volume and presets. It talks directly
 to the product over your own network: no cloud, no account and no server.
 
+![The remote on top of a Beosound A5, showing the song that is playing](docs/remote.jpg)
+
 | Playing | Left alone while music plays |
 |---|---|
 | ![Song, artist and progress next to large play and next buttons](docs/playing-landscape.png) | ![The song's title passing by in very large letters](docs/screensaver.png) |
@@ -153,7 +155,7 @@ On Windows (not tried), with Visual Studio's C++ tools installed:
     cd tools\preview
     %TEMP%\esp32-mozart-remote-preview\Release\preview.exe %TEMP%\esp32-mozart-remote-shots events.txt presets.json
 
-The pictures in `docs` come from it, with another song in `events.txt`.
+The pictures of the screens in `docs` come from it, with another song in `events.txt`.
 
 ## Code
 
