@@ -137,6 +137,12 @@ When nobody uses it, the screen dims after a minute. After two minutes:
 The touch that wakes the remote does nothing else. The times and light levels are at the top of
 `main/main.c`.
 
+In the dark the screen sleeps too, Wi-Fi naps between messages and the processor slows down. The
+remote stays connected, so music started elsewhere still wakes it.
+
+With several access points, it moves to a clearly stronger one by itself when the signal is weak and
+nobody is using it.
+
 The moving bars are only decoration, as the product doesn't send any sound data.
 
 ## If something doesn't work

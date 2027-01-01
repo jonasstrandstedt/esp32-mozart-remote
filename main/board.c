@@ -9,7 +9,9 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
+#include "esp_lcd_panel_commands.h"
 #include "esp_lvgl_port.h"
+#include "esp_pm.h"
 
 // Pins from Waveshare's ESP-IDF demo (the Arduino pins on their wiki page are for another board).
 #define PIN_SCLK 1
@@ -27,6 +29,7 @@
 #define LCD_W 172
 #define LCD_H 320
 #define LCD_X_GAP 34 // the 172 columns sit in the middle of the controller's 240
+#define SCREEN_SETTLE_MS 120 // between going to sleep and waking
 #define TOUCH_ADDR 0x63
 #define TOUCH_MISSES 3 // reads in a row without a finger before it counts as lifted (45 ms)
 #define IMU_ADDR 0x6B // QMI8658
@@ -39,8 +42,14 @@
 static const char *TAG = "board";
 static i2c_master_dev_handle_t touch, imu;
 static bool imu_ok, moved;
+static esp_lcd_panel_io_handle_t panel_io;
 static esp_lcd_panel_handle_t panel;
 static lv_display_t *display;
+static lv_timer_t *screen_timer;
+static bool asleep;
+static int light;
+static uint32_t changed_at;
+static esp_pm_lock_handle_t full_speed;
 
 static void backlight_init(void)
 {
@@ -49,7 +58,7 @@ static void backlight_init(void)
         .timer_num = LEDC_TIMER_0,
         .duty_resolution = LEDC_TIMER_10_BIT,
         .freq_hz = 5000,
-        .clk_cfg = LEDC_AUTO_CLK,
+        .clk_cfg = LEDC_USE_XTAL_CLK, // stays the same when the processor slows down
     };
     ESP_ERROR_CHECK(ledc_timer_config(&timer));
     const ledc_channel_config_t channel = {
@@ -62,10 +71,50 @@ static void backlight_init(void)
     ESP_ERROR_CHECK(ledc_channel_config(&channel));
 }
 
-void board_backlight(int percent)
+static void set_backlight(int percent)
 {
     ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, percent * 1023 / 100);
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
+// The backlight waits until the screen has woken, so nothing unfinished is seen.
+static void update_screen(lv_timer_t *t)
+{
+    if (lv_tick_elaps(changed_at) < SCREEN_SETTLE_MS) return;
+    if (asleep != !light) {
+        set_backlight(0);
+        asleep = !light;
+        esp_lcd_panel_io_tx_param(panel_io, asleep ? LCD_CMD_SLPIN : LCD_CMD_SLPOUT, NULL, 0);
+        changed_at = lv_tick_get();
+        return;
+    }
+    set_backlight(light);
+    lv_timer_pause(screen_timer);
+}
+
+void board_backlight(int percent)
+{
+    light = percent;
+    if (!light) set_backlight(0);
+    lv_timer_resume(screen_timer);
+    update_screen(NULL);
+}
+
+void board_rest(bool rest)
+{
+    static bool resting;
+    if (rest == resting) return;
+    resting = rest;
+    if (rest) esp_pm_lock_release(full_speed);
+    else esp_pm_lock_acquire(full_speed);
+}
+
+static void speed_init(void)
+{
+    ESP_ERROR_CHECK(esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "in use", &full_speed));
+    ESP_ERROR_CHECK(esp_pm_lock_acquire(full_speed));
+    const esp_pm_config_t cfg = {.max_freq_mhz = 160, .min_freq_mhz = 40};
+    ESP_ERROR_CHECK(esp_pm_configure(&cfg));
 }
 
 bool board_button_pressed(void)
@@ -85,17 +134,16 @@ static void display_init(void)
     };
     ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO));
 
-    esp_lcd_panel_io_handle_t io;
     esp_lcd_panel_io_spi_config_t io_cfg = JD9853_PANEL_IO_SPI_CONFIG(PIN_LCD_CS, PIN_LCD_DC, NULL, NULL);
     io_cfg.pclk_hz = 80 * 1000 * 1000;
-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI2_HOST, &io_cfg, &io));
+    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI2_HOST, &io_cfg, &panel_io));
 
     const esp_lcd_panel_dev_config_t panel_cfg = {
         .reset_gpio_num = PIN_LCD_RST,
         .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
         .bits_per_pixel = 16,
     };
-    ESP_ERROR_CHECK(esp_lcd_new_panel_jd9853(io, &panel_cfg, &panel));
+    ESP_ERROR_CHECK(esp_lcd_new_panel_jd9853(panel_io, &panel_cfg, &panel));
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, true));
@@ -105,7 +153,7 @@ static void display_init(void)
     const lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
     const lvgl_port_display_cfg_t disp_cfg = {
-        .io_handle = io,
+        .io_handle = panel_io,
         .panel_handle = panel,
         .buffer_size = LCD_H * 60, // smaller makes the large letters of the screensaver slow
         .double_buffer = true,
@@ -115,6 +163,10 @@ static void display_init(void)
         .flags = {.buff_dma = true, .swap_bytes = true},
     };
     display = lvgl_port_add_disp(&disp_cfg);
+    lvgl_port_lock(0);
+    screen_timer = lv_timer_create(update_screen, 10, NULL);
+    lv_timer_pause(screen_timer);
+    lvgl_port_unlock();
 }
 
 // AXS5106L: from register 1, [1] = finger count, [2..3] = x, [4..5] = y. x runs right to left.
@@ -256,6 +308,7 @@ void board_init(void)
     const gpio_config_t button = {
         .mode = GPIO_MODE_INPUT, .pull_up_en = true, .pin_bit_mask = BIT64(PIN_BUTTON)};
     ESP_ERROR_CHECK(gpio_config(&button));
+    speed_init();
     backlight_init();
     display_init();
     touch_init();

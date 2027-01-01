@@ -3,7 +3,8 @@
 #include <stdbool.h>
 
 void board_init(void);              // display + touch + LVGL task
-void board_backlight(int percent);
+void board_backlight(int percent);  // at 0 the screen sleeps too; needs the LVGL lock
+void board_rest(bool rest);         // let the processor slow down when it has nothing to do
 // Clockwise turns of the remote itself, as seen from the front: 0 = normal portrait,
 // 1 = left edge up, 2 = upside down, 3 = right edge up.
 void board_set_turns(int turns);    // rotate picture and touch; needs the LVGL lock

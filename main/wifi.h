@@ -8,6 +8,10 @@ bool wifi_is_connected(void);
 const char *wifi_ssid(void);
 int wifi_signal(void);      // dBm, 0 if not connected
 int wifi_drops(int *reason); // times disconnected since start, and the latest reason
+void wifi_lifted(void);      // the remote was moved, perhaps to another room
+// To be called regularly. When weak and not in use, moves to a clearly stronger access point.
+// At rest, Wi-Fi naps between messages.
+void wifi_check(bool in_use, bool rest);
 void wifi_forget_and_restart(void);
 
 // Setup mode: opens our own network with a page for choosing the home Wi-Fi.

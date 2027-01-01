@@ -25,6 +25,7 @@
 #define LINK_WAIT_MS 5000 // for music to start, before linking a product
 #define HINT_AFTER_MS 10000 // what to do if searching takes this long
 #define TURN_CHECK_MS 100
+#define USED_MS 3000 // after a touch or movement
 #define TURN_STABLE 4 // equal readings in a row before the picture turns
 #define FORGET_HOLD_MS 3000
 
@@ -231,6 +232,7 @@ static bool music_plays(void)
 // faint animation, as nobody may have meant to touch it.
 static void on_motion(void)
 {
+    wifi_lifted();
     if (light != DARK || !connected || player.playing) {
         lv_display_trigger_activity(NULL);
     } else if (!inviting) {
@@ -290,6 +292,13 @@ static void light_timer(lv_timer_t *t)
     }
 }
 
+// In the dark everything rests, but stays connected: music started elsewhere wakes the screen.
+static void rest_timer(lv_timer_t *t)
+{
+    board_rest(light == DARK);
+    wifi_check(lv_display_get_inactive_time(NULL) < USED_MS, light == DARK);
+}
+
 // Turn the picture with the remote. Lying flat keeps the last one.
 static void turn_timer(lv_timer_t *t)
 {
@@ -345,13 +354,14 @@ void app_main(void)
                               find_peers, link_peer, core_leave, shift_volume});
     load_accent();
     ui_show_status("Searching…", "");
-    lvgl_port_unlock();
     board_backlight(BRIGHT);
+    lvgl_port_unlock();
 
     if (wifi_start()) {
         lvgl_port_lock(0);
         lv_timer_create(light_timer, 50, NULL);
         lv_timer_create(lost_timer, 250, NULL);
+        lv_timer_create(rest_timer, 200, NULL);
         lv_timer_create(turn_timer, TURN_CHECK_MS, NULL);
         lv_timer_create(link_timer, 100, NULL);
         lvgl_port_unlock();
