@@ -7,7 +7,7 @@ set(CJSON_DIR $ENV{IDF_PATH}/components/json/cJSON CACHE PATH "cJSON source")
 file(GLOB_RECURSE LVGL_SRC ${LVGL_DIR}/src/*.c)
 add_executable(preview main.c ${ROOT}/main/ui.c ${ROOT}/main/player.c ${CJSON_DIR}/cJSON.c
     ${ROOT}/main/fonts/font_text_14.c ${ROOT}/main/fonts/font_text_18.c ${ROOT}/main/fonts/font_text_22.c
-    ${ROOT}/main/fonts/font_text_64.c ${ROOT}/main/fonts/font_text_96.c ${LVGL_SRC})
+    ${ROOT}/main/fonts/font_text_28.c ${ROOT}/main/fonts/font_text_36.c ${ROOT}/main/fonts/font_text_64.c ${ROOT}/main/fonts/font_text_96.c ${LVGL_SRC})
 target_include_directories(preview PRIVATE ${ROOT}/main ${LVGL_DIR} ${CJSON_DIR})
 target_compile_definitions(preview PRIVATE LV_CONF_SKIP LV_COLOR_DEPTH=16 LV_USE_QRCODE=1
     LV_FONT_MONTSERRAT_20=1 LV_FONT_MONTSERRAT_28=1 LV_FONT_MONTSERRAT_48=1 LV_MEM_SIZE=1048576)

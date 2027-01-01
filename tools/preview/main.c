@@ -526,6 +526,23 @@ int main(int argc, char **argv)
         swipe(150, 80, 20, 80, 400);
         lift(600);
         ui_show_saver();
+        run(300);
+        lv_refr_now(NULL);
+        bool fades = leftmost_text() >= 0;
+        run(700);
+        lv_refr_now(NULL);
+        static uint16_t stood[W * H];
+        memcpy(stood, fb, sizeof fb);
+        snprintf(name, sizeof name, "D-saver-still-%s", kind);
+        save(out, name);
+        run(9000);
+        lv_refr_now(NULL);
+        bool stands = !memcmp(stood, fb, sizeof fb);
+        run(1300);
+        lv_refr_now(NULL);
+        bool gone = leftmost_text() < 0 || leftmost_text() > w - 40;
+        printf("%s saver: fades in, stands still, leaves\n", fades && stands && gone ? "ok  " : "FAIL");
+        if (!fades || !stands || !gone) return 1;
         int first = -1, x1, x2;
         for (int t = 0; t < 1000 && first < 0; t += 10) {
             run(10);
@@ -553,11 +570,37 @@ int main(int argc, char **argv)
         strcpy(other.artist, "Édith Ñandú");
         ui_show_player(&other);
         lv_refr_now(NULL);
-        bool restarted = leftmost_text() < 0 || leftmost_text() > w - 20;
+        bool restarted = leftmost_text() < 0; // about to fade in
+        run(1000);
+        lv_refr_now(NULL);
+        restarted = restarted && leftmost_text() > 20;
+        run(10300);
         printf("%s saver: goes on with the same song, starts over with another\n", kept && restarted ? "ok  " : "FAIL");
         if (!kept || !restarted) return 1;
         run(landscape ? 4000 : 2600);
         snprintf(name, sizeof name, "D-saver-artist-%s", kind);
+        save(out, name);
+        bool again = false; // stands still a second time
+        for (int t = 0; t < 30000 && !again; t += 500) {
+            lv_refr_now(NULL);
+            memcpy(stood, fb, sizeof fb);
+            run(500);
+            lv_refr_now(NULL);
+            again = leftmost_text() >= 0 && !memcmp(stood, fb, sizeof fb);
+        }
+        printf("%s saver: stands still again after passing\n", again ? "ok  " : "FAIL");
+        if (!again) return 1;
+        strcpy(other.title, "Concerto for Violoncello and Orchestra in B minor, Op. 104: Adagio ma non troppo");
+        strcpy(other.artist, "Göteborgs Symfoniker and a Very Long List of Others");
+        ui_show_player(&other);
+        run(1000);
+        snprintf(name, sizeof name, "D-saver-long-%s", kind);
+        save(out, name);
+        strcpy(other.artist, "");
+        strcpy(other.title, "Radio");
+        ui_show_player(&other);
+        run(1000);
+        snprintf(name, sizeof name, "D-saver-short-%s", kind);
         save(out, name);
         ui_show_player(&p);
         ui_woke();

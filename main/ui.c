@@ -8,6 +8,8 @@
 LV_FONT_DECLARE(font_text_14);
 LV_FONT_DECLARE(font_text_18);
 LV_FONT_DECLARE(font_text_22);
+LV_FONT_DECLARE(font_text_28);
+LV_FONT_DECLARE(font_text_36);
 LV_FONT_DECLARE(font_text_64);
 LV_FONT_DECLARE(font_text_96);
 
@@ -41,6 +43,8 @@ static const uint32_t ACCENTS[] = {0xFFA53D, 0xFF7A66, 0xFF86BC, 0xB9A0FF, 0x62B
 #define INVITE_HEIGHT 80
 
 #define SAVER_SPEED 110 // pixels per second
+#define SAVER_STILL_MS 10000
+#define SAVER_FADE_MS 600
 
 #define VIS_BARS 8
 #define VIS_PITCH 8
@@ -72,6 +76,7 @@ static lv_obj_t *overlay, *toast;
 static lv_obj_t *status_label, *hint_label; // in the overlay, or NULL
 static lv_obj_t *invite;                    // shown now and then while asleep, or NULL
 static lv_obj_t *saver, *saver_row, *saver_title, *saver_artist; // the song in large letters, or NULL
+static lv_obj_t *saver_still, *still_title, *still_artist; // the same, standing still
 static bool dark;                           // asleep with nothing playing
 static lv_obj_t *picker;                    // the list of devices or NULL
 static device_t devices[DEVICES_MAX];
@@ -1091,7 +1096,57 @@ static void move_saver(void *row, int32_t x)
     lv_obj_set_x(row, x);
 }
 
-// The song passes from right to left, over and over. It starts from the right when it changes.
+static void fade_still(void *still, int32_t t)
+{
+    int edge = LV_MIN(t, SAVER_STILL_MS + 2 * SAVER_FADE_MS - t); // the time to the nearest end
+    lv_obj_set_style_text_opa(still, LV_MIN(edge, SAVER_FADE_MS) * 255 / SAVER_FADE_MS, 0);
+}
+
+static void saver_scroll(lv_anim_t *ended);
+
+static void saver_stand(lv_anim_t *ended)
+{
+    (void)ended;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, saver_still);
+    lv_anim_set_exec_cb(&a, fade_still);
+    lv_anim_set_values(&a, 0, SAVER_STILL_MS + 2 * SAVER_FADE_MS);
+    lv_anim_set_duration(&a, SAVER_STILL_MS + 2 * SAVER_FADE_MS);
+    lv_anim_set_completed_cb(&a, saver_scroll);
+    lv_anim_start(&a);
+}
+
+static void saver_scroll(lv_anim_t *ended)
+{
+    (void)ended;
+    int from = lv_obj_get_width(saver), to = -lv_obj_get_width(saver_row);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, saver_row);
+    lv_anim_set_exec_cb(&a, move_saver);
+    lv_anim_set_values(&a, from, to);
+    lv_anim_set_duration(&a, (from - to) * 1000 / SAVER_SPEED);
+    lv_anim_set_completed_cb(&a, saver_stand);
+    lv_anim_start(&a);
+}
+
+// As high as the text needs, but at most so many lines: then it ends in "...".
+static void set_still(lv_obj_t *label, const char *value, int lines)
+{
+    const lv_font_t *font = landscape ? &font_text_36 : &font_text_28; // larger would split words
+    int width = lv_obj_get_content_width(saver) - 2 * MARGIN;
+    lv_point_t size;
+    lv_text_get_size(&size, value, font, 0, 0, width, LV_TEXT_FLAG_NONE);
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_obj_set_size(label, width, LV_MIN(size.y, lines * lv_font_get_line_height(font)));
+    lv_label_set_text(label, value);
+    if (value[0]) lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
+}
+
+// The song stands still for a while, then passes once from right to left, and so on. A new song
+// starts from the beginning.
 static void update_saver(bool restart)
 {
     if (!saver) return;
@@ -1102,16 +1157,13 @@ static void update_saver(bool restart)
     set_text(saver_artist, shown.artist);
     lv_obj_set_style_text_font(saver_row, landscape ? &font_text_96 : &font_text_64, 0);
     lv_obj_update_layout(saver);
+    set_still(still_title, title, landscape ? 2 : 4);
+    set_still(still_artist, shown.artist, landscape ? 1 : 2);
 
-    int from = lv_obj_get_width(saver), to = -lv_obj_get_width(saver_row);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, saver_row);
-    lv_anim_set_exec_cb(&a, move_saver); // replaces the one that is running
-    lv_anim_set_values(&a, from, to);
-    lv_anim_set_duration(&a, (from - to) * 1000 / SAVER_SPEED);
-    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-    lv_anim_start(&a);
+    lv_anim_delete(saver_still, NULL);
+    lv_anim_delete(saver_row, NULL);
+    lv_obj_set_x(saver_row, lv_obj_get_width(saver)); // out of sight
+    saver_stand(NULL);
 }
 
 static void remove_saver(void)
@@ -1144,6 +1196,13 @@ void ui_show_saver(void)
     // The size comes from the row.
     lv_obj_remove_local_style_prop(saver_title, LV_STYLE_TEXT_FONT, 0);
     lv_obj_remove_local_style_prop(saver_artist, LV_STYLE_TEXT_FONT, 0);
+
+    saver_still = plain(saver, 0, 0, LV_PCT(100), LV_PCT(100));
+    centered_column(saver_still, 8);
+    still_title = text(saver_still, &font_text_36, WHITE);
+    still_artist = tint(text(saver_still, &font_text_36, WHITE), 0);
+    lv_label_set_long_mode(still_title, LV_LABEL_LONG_MODE_DOTS);
+    lv_label_set_long_mode(still_artist, LV_LABEL_LONG_MODE_DOTS);
     update_saver(true);
 }
 
