@@ -209,6 +209,8 @@ static void imu_init(i2c_master_bus_handle_t bus)
     uint8_t reg = 0x00, id = 0;
     i2c_master_transmit_receive(imu, &reg, 1, &id, 1, 50);
     if (id == 0x05) {
+        imu_write(0x02, 0x40); // its clock on, as board_off stops it and then a reset does nothing
+        vTaskDelay(pdMS_TO_TICKS(10));
         imu_write(0x60, 0xB0); // reset
         vTaskDelay(pdMS_TO_TICKS(20));
         imu_ok = imu_write(0x02, 0x40)     // low byte first, address counts up
