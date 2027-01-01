@@ -22,10 +22,12 @@ typedef struct {
     void (*leave)(void);      // stop playing along with player_t.leader
     // Change the volume of one linked product, or of all, by so many steps since the drag started.
     void (*shift)(int peer, int steps, bool start);
+    void (*covers)(bool on); // the user wants covers or not; to be saved
 } ui_actions_t;
 
 void ui_init(const ui_actions_t *actions);
 void ui_set_accent(int index);                              // a saved choice
+void ui_set_covers(bool on);                                 // the same; on if never called
 void ui_set_landscape(bool landscape);                      // after the display has rotated
 void ui_show_player(const player_t *player);                 // also hides status/setup screens
 void ui_show_status(const char *text, const char *hint);     // full screen with a spinner

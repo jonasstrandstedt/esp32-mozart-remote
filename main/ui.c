@@ -78,6 +78,7 @@ static lv_obj_t *status_label, *hint_label; // in the overlay, or NULL
 static lv_obj_t *invite;                    // shown now and then while asleep, or NULL
 static lv_obj_t *saver, *saver_row, *saver_title, *saver_artist; // the song in large letters, or NULL
 static lv_obj_t *saver_still, *still_cover, *still_text, *still_title, *still_artist; // the same, standing still
+static bool covers_on = true;  // the user's choice
 static bool still_waits;       // for its cover
 static lv_image_dsc_t cover;   // no data = none
 static char cover_url[ART_MAX]; // also set if it turned out that there is none
@@ -85,6 +86,7 @@ static bool dark;                           // asleep with nothing playing
 static lv_obj_t *picker;                    // the list of devices or NULL
 static device_t devices[DEVICES_MAX];
 #define PICKER_AGAIN -1
+#define PICKER_COVERS -2
 // Linking: one product at a time, on top of everything else. All NULL while closed.
 static lv_obj_t *links, *links_content, *link_name, *link_button, *done_button;
 static lv_obj_t *link_bar, *link_minus, *link_plus, *link_dots[PEERS_MAX];
@@ -786,11 +788,27 @@ static void new_picker(void)
     centered_column(picker, 6);
 }
 
+void ui_set_covers(bool on)
+{
+    covers_on = on;
+}
+
+static void name_covers_button(lv_obj_t *btn)
+{
+    lv_label_set_text(lv_obj_get_child(btn, 0), covers_on ? "Cover art: on" : "Cover art: off");
+}
+
 static void on_picker_button(lv_event_t *e)
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     if (i == PICKER_AGAIN) {
         act.find_devices();
+        return;
+    }
+    if (i == PICKER_COVERS) {
+        ui_set_covers(!covers_on);
+        name_covers_button(lv_event_get_current_target(e));
+        act.covers(covers_on);
         return;
     }
     close_picker();
@@ -862,6 +880,7 @@ void ui_show_devices(const device_t *list, int count, const char *current)
     }
     if (current[0]) {
         add_accents();
+        name_covers_button(picker_button("", 44, PICKER_COVERS));
     } else { // the first choice; later the current device closes the list
         lv_obj_t *btn = picker_button("Search again", 36, PICKER_AGAIN);
         lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
@@ -1102,7 +1121,7 @@ static void move_saver(void *row, int32_t x)
 
 static bool cover_is_missing(void)
 {
-    return shown.art[0] && strcmp(shown.art, cover_url);
+    return covers_on && shown.art[0] && strcmp(shown.art, cover_url);
 }
 
 // As high as the text needs, but at most so many lines: then it ends in "...".
@@ -1121,7 +1140,7 @@ static void set_still(lv_obj_t *label, const lv_font_t *font, const char *value,
 static void layout_still(void)
 {
     const char *title = lv_label_get_text(saver_title), *artist = lv_label_get_text(saver_artist);
-    bool with_cover = cover.data && shown.art[0] && !cover_is_missing();
+    bool with_cover = covers_on && cover.data && shown.art[0] && !cover_is_missing();
     bool beside = with_cover && landscape;
     int w = landscape ? LONG : SHORT, h = landscape ? SHORT : LONG, text_w = w - 2 * MARGIN, text_h = h;
     if (with_cover) {

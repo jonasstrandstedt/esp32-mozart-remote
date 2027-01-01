@@ -73,6 +73,7 @@ static void a_preset(int v) { note("preset", v); }
 static void a_find(void) { note("find", 1); }
 static void a_choose(const device_t *d) { note("choose", d->host[0]); }
 static void a_accent(int i) { note("accent", i); }
+static void a_covers(bool on) { note("covers", on); }
 static int peers_asked;
 static void a_find_peers(void) { peers_asked++; }
 static void a_shift(int peer, int steps, bool start)
@@ -160,7 +161,7 @@ int main(int argc, char **argv)
     lv_timer_set_period(lv_indev_get_read_timer(in), 15); // as in main/board.c
 
     ui_init(&(ui_actions_t){a_play, a_skip, a_volume, a_mute, a_preset, a_find, a_choose, a_accent,
-                              a_find_peers, a_link, a_leave, a_shift});
+                              a_find_peers, a_link, a_leave, a_shift, a_covers});
     ui_show_setup("esp32-mozart-remote", "k7wm3xpa", "Press BOOT to cancel");
     save(out, "1-setup-cancel");
     ui_show_setup("esp32-mozart-remote", "k7wm3xpa", "");
@@ -421,7 +422,7 @@ int main(int argc, char **argv)
         snprintf(name, sizeof name, "9-devices-%s", kind);
         save(out, name);
         ui_show_player(&p); // updates keep coming; the list stays
-        drag(w / 2, landscape ? 37 : 93, w / 2, landscape ? 37 : 93);
+        drag(w / 2, landscape ? 33 : 68, w / 2, landscape ? 33 : 68);
         expect("choose first device", "choose=97 ");
         ui_show_devices(list, 2, ""); // first start: must choose
         run(50);
@@ -429,23 +430,43 @@ int main(int argc, char **argv)
         expect("search again", "find=1 ");
         ui_show_devices(list, 2, "b");
         run(50);
-        drag(w / 2, landscape ? 93 : 149, w / 2, landscape ? 93 : 149);
+        drag(w / 2, landscape ? 89 : 124, w / 2, landscape ? 89 : 124);
         expect("current device closes list", "choose=98 ");
         ui_show_device_search();
         ui_show_devices(list, 2, "b");
         run(50);
-        int blue_x = landscape ? 232 : 86, blue_y = landscape ? 142 : 234;
+        int blue_x = landscape ? 232 : 86, blue_y = landscape ? 138 : 209;
         drag(blue_x, blue_y, blue_x, blue_y);
         expect("choose blue", "accent=4 ");
         snprintf(name, sizeof name, "B-blue-%s", kind);
         save(out, name);
-        drag(w / 2, landscape ? 93 : 149, w / 2, landscape ? 93 : 149);
+        drag(w / 2, landscape ? 89 : 124, w / 2, landscape ? 89 : 124);
         expect("the list stayed open", "choose=98 ");
         snprintf(name, sizeof name, "C-blue-%s", kind);
         save(out, name);
         uint16_t c = fb[(play_y - 30) * w + play_x];
         printf("%s play button is blue\n", c == lv_color_to_u16(lv_color_hex(0x62B6FF)) ? "ok  " : "FAIL");
         if (c != lv_color_to_u16(lv_color_hex(0x62B6FF))) return 1;
+        ui_show_device_search();
+        ui_show_devices(list, 2, "b");
+        run(50);
+        if (landscape) { // it's below the edge
+            move(w / 2, 120, w / 2, 40, 300);
+            lift(600);
+        }
+        int covers_y = landscape ? 142 : 255;
+        drag(w / 2, covers_y, w / 2, covers_y);
+        expect("covers off", "covers=0 ");
+        snprintf(name, sizeof name, "9-covers-off-%s", kind);
+        save(out, name);
+        drag(w / 2, covers_y, w / 2, covers_y);
+        expect("covers on", "covers=1 ");
+        if (landscape) {
+            move(w / 2, 40, w / 2, 120, 300);
+            lift(600);
+        }
+        drag(w / 2, landscape ? 89 : 124, w / 2, landscape ? 89 : 124);
+        expect("closed again", "choose=98 ");
         ui_set_accent(0);
         drag(play_x, play_y, play_x, play_y);
         expect("play works after closing", "play=1 ");
@@ -733,7 +754,18 @@ int main(int argc, char **argv)
             seen = seen && t > 12000;
         }
         ok = ok && seen;
-        printf("%s cover: same album, none, and too late\n", ok ? "ok  " : "FAIL");
+        strcat(p.art, "4");
+        ui_set_covers(false);
+        ui_show_player(&p);
+        ok = ok && !ui_cover_wanted();
+        ui_woke();
+        ui_show_saver();
+        run(1000); // no waiting
+        lv_refr_now(NULL);
+        ok = ok && leftmost_text() > 0;
+        ui_set_covers(true);
+        ok = ok && ui_cover_wanted();
+        printf("%s cover: same album, turned off, none, and too late\n", ok ? "ok  " : "FAIL");
         if (!ok) return 1;
         p.art[0] = '\0';
         ui_show_player(&p);

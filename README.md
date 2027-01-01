@@ -108,10 +108,10 @@ side by side; held sideways (landscape) they lie above each other, so you swipe 
   in landscape. It works on every page, also on the buttons. It moves relative to your finger, so a
   touch never jumps to a loud level. If the product is muted, the middle page says so, and changing
   the volume unmutes it.
-- **Change product or accent color:** hold a finger on the song for a second. Tap the current product
-  (the one with a dot) to close the list.
+- **Change product or accent color, or turn cover art off:** hold a finger on the song for a second. Tap
+  the current product (the one with a dot) to close the list.
 
-  ![Two products to choose from, above six accent colors](docs/devices.png)
+  ![Two products to choose from, above six accent colors and a button for cover art](docs/devices.png)
 
 - **Play on more products:** hold a finger on the play button for a second, and tap Link. If the music
   is paused, it starts. With several products, swipe to the next one; the large dot is the one you
@@ -141,8 +141,9 @@ When nobody uses it, the screen dims after a minute. After two minutes:
   seconds, and a touch opens the presets. The middle page comes back when music starts.
 
 The product only sends an address for the cover, so the remote fetches it from the music service on the
-internet. This is the only thing it uses the internet for, and only for the screensaver. Songs without
-a cover show larger text instead.
+internet. This is the only thing it uses the internet for, and only for the screensaver. Turn "Cover
+art" off in the same list as the accent colors if you don't want that. Songs without a cover show larger
+text instead.
 
 The touch that wakes the remote does nothing else. The times and light levels are at the top of
 `main/main.c`, and those of the screensaver at the top of `main/ui.c`.

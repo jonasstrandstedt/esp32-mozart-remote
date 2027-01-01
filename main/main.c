@@ -384,21 +384,25 @@ static void check_button(void)
     down = pressed;
 }
 
-static void save_accent(int index)
+static void save_choice(const char *key, int value)
 {
     nvs_handle_t nvs;
     if (nvs_open("ui", NVS_READWRITE, &nvs) != ESP_OK) return;
-    nvs_set_u8(nvs, "accent", index);
+    nvs_set_u8(nvs, key, value);
     nvs_commit(nvs);
     nvs_close(nvs);
 }
 
-static void load_accent(void)
+static void save_accent(int index) { save_choice("accent", index); }
+static void save_covers(bool on) { save_choice("covers", on); }
+
+static void load_choices(void)
 {
     nvs_handle_t nvs;
-    uint8_t index;
+    uint8_t value;
     if (nvs_open("ui", NVS_READONLY, &nvs) != ESP_OK) return;
-    if (nvs_get_u8(nvs, "accent", &index) == ESP_OK) ui_set_accent(index);
+    if (nvs_get_u8(nvs, "accent", &value) == ESP_OK) ui_set_accent(value);
+    if (nvs_get_u8(nvs, "covers", &value) == ESP_OK) ui_set_covers(value);
     nvs_close(nvs);
 }
 
@@ -416,8 +420,8 @@ void app_main(void)
     lvgl_port_lock(0);
     ui_init(&(ui_actions_t){core_play, core_skip, core_volume, core_mute, core_preset,
                               find_devices, choose_device, save_accent,
-                              find_peers, link_peer, core_leave, shift_volume});
-    load_accent();
+                              find_peers, link_peer, core_leave, shift_volume, save_covers});
+    load_choices();
     ui_show_status("Searching…", "");
     board_backlight(BRIGHT);
     lvgl_port_unlock();
