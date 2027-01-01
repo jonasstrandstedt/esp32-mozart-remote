@@ -711,17 +711,38 @@ int main(int argc, char **argv)
         lv_refr_now(NULL);
         ok = ok && leftmost_text() < 0; // waits for it
         ui_show_cover(p.art, square, UI_COVER, UI_COVER);
-        run(1000);
+        run(1300);
         lv_refr_now(NULL);
+        ok = ok && leftmost_text() == (w - UI_COVER) / 2 && !fb[(h - 30) * w + w - 30]; // alone in the middle
+        run(600);
+        snprintf(name, sizeof name, "E-cover-glides-%s", kind);
+        save(out, name);
+        run(1600);
+        lv_refr_now(NULL);
+        ok = ok && (!landscape || leftmost_text() == 14);
         ok = ok && fb[cy * w + cx] && !ui_cover_wanted();
         snprintf(name, sizeof name, "E-cover-long-%s", kind);
         save(out, name);
         printf("%s cover: waited for, then shown\n", ok ? "ok  " : "FAIL");
         if (!ok) return 1;
+        // The letters pass, and then the cover is in its place at once: its frame is white there.
+        int fx = landscape ? 14 : 86, fy = landscape ? 86 : 16;
+        for (int part = 0; part < 2; part++) {
+            for (int blank = 1; blank >= 0; blank--)
+                for (int t = 0; t < 60000 && (leftmost_text() < 0) != blank; t += 20) {
+                    run(20);
+                    lv_refr_now(NULL);
+                }
+            run(700);
+            lv_refr_now(NULL);
+            ok = ok && (fb[fy * w + fx] == 0xFFFF) == (part == 1);
+        }
+        printf("%s cover: comes alone only the first time\n", ok ? "ok  " : "FAIL");
+        if (!ok) return 1;
         strcpy(p.title, "Let you know");
         strcpy(p.artist, "Seb Wildblood");
         ui_show_player(&p);
-        run(1000);
+        run(3500);
         lv_refr_now(NULL);
         ok = fb[cy * w + cx] && !ui_cover_wanted(); // same album
         snprintf(name, sizeof name, "E-cover-short-%s", kind);

@@ -136,7 +136,8 @@ When nobody uses it, the screen dims after a minute. After two minutes:
 
 - **While music plays** the cover, title and artist stand still for ten seconds, then the song passes by
   once in very large letters, to be read from across the room (easiest in landscape), and so on. A new
-  song starts with the still view. Lift or touch the remote to get the controls back.
+  song starts with its cover alone, which then glides aside for the title and artist. Lift or touch the
+  remote to get the controls back.
 - **With nothing playing** the screen is black. Moving the remote shows a faint "Some music?" for ten
   seconds, and a touch opens the presets. The middle page comes back when music starts.
 

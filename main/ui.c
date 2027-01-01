@@ -46,6 +46,10 @@ static const uint32_t ACCENTS[] = {0xFFA53D, 0xFF7A66, 0xFF86BC, 0xB9A0FF, 0x62B
 #define SAVER_STILL_MS 10000
 #define SAVER_FADE_MS 600
 #define SAVER_WAIT_MS 3000 // at most, for the cover
+// A new song starts with its cover alone in the middle, which then glides to its place beside the text.
+#define INTRO_GLIDE_MS 1500 // from the start
+#define INTRO_GLIDE_END_MS 2300
+#define INTRO_TEXT_MS 2150
 
 #define VIS_BARS 8
 #define VIS_PITCH 8
@@ -80,6 +84,8 @@ static lv_obj_t *saver, *saver_row, *saver_title, *saver_artist; // the song in 
 static lv_obj_t *saver_still, *still_cover, *still_text, *still_title, *still_artist; // the same, standing still
 static bool covers_on = true;  // the user's choice
 static bool still_waits;       // for its cover
+static bool still_intro;       // the cover comes first
+static lv_point_t cover_place;
 static lv_image_dsc_t cover;   // no data = none
 static char cover_url[ART_MAX]; // also set if it turned out that there is none
 static bool dark;                           // asleep with nothing playing
@@ -1136,8 +1142,8 @@ static void set_still(lv_obj_t *label, const lv_font_t *font, const char *value,
     else lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
 }
 
-// With a cover beside the text (landscape) or above it, the text is smaller.
-static void layout_still(void)
+// With a cover beside the text (landscape) or above it, the text is smaller. Returns if there is one.
+static bool layout_still(void)
 {
     const char *title = lv_label_get_text(saver_title), *artist = lv_label_get_text(saver_artist);
     bool with_cover = covers_on && cover.data && shown.art[0] && !cover_is_missing();
@@ -1146,8 +1152,8 @@ static void layout_still(void)
     if (with_cover) {
         lv_image_set_src(still_cover, &cover);
         lv_obj_remove_flag(still_cover, LV_OBJ_FLAG_HIDDEN);
-        if (beside) lv_obj_align(still_cover, LV_ALIGN_LEFT_MID, 14, 0);
-        else lv_obj_align(still_cover, LV_ALIGN_TOP_MID, 0, 16);
+        cover_place = (lv_point_t){beside ? 14 : (w - UI_COVER) / 2, beside ? (h - UI_COVER) / 2 : 16};
+        lv_obj_set_pos(still_cover, cover_place.x, cover_place.y);
         if (beside) text_w = w - 14 - UI_COVER - 12 - MARGIN;
         else text_h = h - 16 - UI_COVER - 4;
     } else {
@@ -1161,28 +1167,53 @@ static void layout_still(void)
     const lv_font_t *font = with_cover ? &font_text_22 : landscape ? &font_text_36 : &font_text_28;
     set_still(still_title, font, title, text_w, with_cover ? 3 : landscape ? 2 : 4);
     set_still(still_artist, font, artist, text_w, with_cover || !landscape ? 2 : 1);
+    return with_cover;
 }
 
-static void fade_still(void *still, int32_t t)
+static int still_length(void)
 {
+    return (still_intro ? INTRO_TEXT_MS : 0) + SAVER_STILL_MS + 2 * SAVER_FADE_MS;
+}
+
+// Does nothing if it's the same: most of the time nothing changes, and then nothing has to be drawn.
+static void set_opa(lv_obj_t *obj, int fade)
+{
+    int opa = LV_CLAMP(0, fade, SAVER_FADE_MS) * 255 / SAVER_FADE_MS;
+    if (lv_obj_get_style_opa(obj, 0) != opa) lv_obj_set_style_opa(obj, opa, 0);
+}
+
+static void draw_still(void *still, int32_t t)
+{
+    (void)still;
     if (t > 0) still_waits = false;
-    int edge = LV_MIN(t, SAVER_STILL_MS + 2 * SAVER_FADE_MS - t); // the time to the nearest end
-    lv_obj_set_style_opa(still, LV_MIN(edge, SAVER_FADE_MS) * 255 / SAVER_FADE_MS, 0);
+    int left = still_length() - t;
+    set_opa(still_cover, LV_MIN(t, left));
+    set_opa(still_text, LV_MIN(still_intro ? t - INTRO_TEXT_MS : t, left));
+    if (!still_intro) return;
+
+    // From 0 to 1024, starting and stopping softly.
+    int part = (LV_CLAMP(INTRO_GLIDE_MS, t, INTRO_GLIDE_END_MS) - INTRO_GLIDE_MS) * 1024 / (INTRO_GLIDE_END_MS - INTRO_GLIDE_MS);
+    int near = LV_MIN(part, 1024 - part), soft = 4 * near * near / 1024 * near / 1024;
+    if (part > 512) soft = 1024 - soft;
+    int x = ((landscape ? LONG : SHORT) - UI_COVER) / 2, y = ((landscape ? SHORT : LONG) - UI_COVER) / 2;
+    x += (cover_place.x - x) * soft / 1024;
+    y += (cover_place.y - y) * soft / 1024;
+    if (lv_obj_get_style_x(still_cover, 0) != x || lv_obj_get_style_y(still_cover, 0) != y) lv_obj_set_pos(still_cover, x, y);
 }
 
 static void saver_scroll(lv_anim_t *ended);
 
 static void saver_stand(lv_anim_t *ended)
 {
-    layout_still();
-    fade_still(saver_still, 0);
+    still_intro = layout_still() && !ended; // not each time the same song comes around
+    draw_still(saver_still, 0);
     still_waits = !ended && cover_is_missing(); // later it has had its chance
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, saver_still);
-    lv_anim_set_exec_cb(&a, fade_still);
-    lv_anim_set_values(&a, 0, SAVER_STILL_MS + 2 * SAVER_FADE_MS);
-    lv_anim_set_duration(&a, SAVER_STILL_MS + 2 * SAVER_FADE_MS);
+    lv_anim_set_exec_cb(&a, draw_still);
+    lv_anim_set_values(&a, 0, still_length());
+    lv_anim_set_duration(&a, still_length());
     lv_anim_set_delay(&a, still_waits ? SAVER_WAIT_MS : 0);
     lv_anim_set_completed_cb(&a, saver_scroll);
     lv_anim_start(&a);
