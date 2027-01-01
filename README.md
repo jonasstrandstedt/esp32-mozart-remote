@@ -125,7 +125,12 @@ side by side; held sideways (landscape) they lie above each other, so you swipe 
   you control plays along with another, pause and volume change only the one you control.
 
 - **Portrait or landscape:** the picture turns with the remote; lying flat keeps the last one.
-- **Change Wi-Fi:** hold the BOOT button for 3 seconds while it is running.
+- **Screen off and on:** press the BOOT button. It then stays dark, also when music plays or the remote
+  is moved, until you press BOOT again or touch the screen.
+- **Turn off completely:** hold BOOT for a second. The RST button turns it on again. While off it
+  can't be found over USB either, so press RST before installing a new version.
+- **Change Wi-Fi:** hold BOOT for 5 seconds. The old network is kept until you save a new one; press
+  BOOT to cancel.
 
 When nobody uses it, the screen dims after a minute. After two minutes:
 

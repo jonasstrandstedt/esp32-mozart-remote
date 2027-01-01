@@ -1013,13 +1013,14 @@ static void open_links(void)
     act.find_peers(); // there may be news
 }
 
-void ui_show_setup(const char *ssid, const char *password)
+void ui_show_setup(const char *ssid, const char *password, const char *hint)
 {
     lv_obj_t *o = new_overlay();
     centered_column(o, 10);
 
     wrapped(o, &font_text_22, WHITE, "Wi-Fi setup");
-    wrapped(o, &font_text_14, GREY, "Scan with your phone");
+    if (hint[0]) wrapped(o, &font_text_14, WHITE, hint); // no room for both
+    else wrapped(o, &font_text_14, GREY, "Scan with your phone");
 
     char buf[128];
     lv_obj_t *qr = lv_qrcode_create(o);
@@ -1031,6 +1032,20 @@ void ui_show_setup(const char *ssid, const char *password)
 
     snprintf(buf, sizeof buf, "or join\n%s\npassword %s\nand open 192.168.4.1", ssid, password);
     lv_obj_set_width(wrapped(o, &font_text_14, GREY, buf), LV_PCT(100)); // the name just fits
+}
+
+void ui_show_notice(const char *value)
+{
+    static lv_obj_t *label;
+    if (!label) {
+        lv_obj_t *o = plain(lv_layer_sys(), 0, 0, LV_PCT(100), LV_PCT(100));
+        lv_obj_set_style_bg_color(o, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+        lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+        centered_column(o, 0);
+        label = wrapped(o, &font_text_22, WHITE, "");
+    }
+    set_text(label, value);
 }
 
 static void hide_toast(lv_timer_t *t)

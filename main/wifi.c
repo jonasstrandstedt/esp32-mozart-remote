@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -19,7 +20,12 @@
 #define LOOK_LIFTED_MS 10000 // after the remote was moved, so perhaps carried to another room
 #define RECORDS_MAX 12
 
+#define SETUP_WANTED 0x5E70B007
+
 static const char *TAG = "wifi";
+// Survives a restart by the software but not the RST button, which so leaves the setup.
+static RTC_NOINIT_ATTR uint32_t setup_wanted;
+static bool saved;
 static EventGroupHandle_t events;
 static char ssid[33];
 static volatile int drops, drop_reason;
@@ -109,7 +115,10 @@ bool wifi_start(void)
 
     // The Wi-Fi driver keeps the network name and password in flash itself.
     ESP_ERROR_CHECK(esp_wifi_get_config(WIFI_IF_STA, &any_ap));
-    if (!any_ap.sta.ssid[0]) return false;
+    saved = any_ap.sta.ssid[0];
+    bool setup = setup_wanted == SETUP_WANTED;
+    setup_wanted = 0;
+    if (!saved || setup) return false;
     memcpy(ssid, any_ap.sta.ssid, 32);
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM)); // what follows isn't to be remembered
 
@@ -183,9 +192,13 @@ int wifi_drops(int *reason)
     return drops;
 }
 
-void wifi_forget_and_restart(void)
+bool wifi_is_saved(void)
 {
-    esp_wifi_set_storage(WIFI_STORAGE_FLASH);
-    esp_wifi_restore();
+    return saved;
+}
+
+void wifi_setup_and_restart(void)
+{
+    setup_wanted = SETUP_WANTED;
     esp_restart();
 }

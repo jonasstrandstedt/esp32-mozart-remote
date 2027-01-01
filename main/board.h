@@ -12,3 +12,4 @@ int board_read_turns(void);         // from gravity; -1 = lying flat or in betwe
 bool board_moved(void);             // was the remote being moved at the latest board_read_turns?
 
 bool board_button_pressed(void);    // BOOT
+void board_off(void);               // everything; only the RST button turns it on. Needs the LVGL lock

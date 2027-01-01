@@ -6,6 +6,7 @@
 #include "core.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "history.h"
@@ -27,7 +28,9 @@
 #define TURN_CHECK_MS 100
 #define USED_MS 3000 // after a touch or movement
 #define TURN_STABLE 4 // equal readings in a row before the picture turns
-#define FORGET_HOLD_MS 3000
+// The BOOT button: shorter is the screen on or off. All happens when it's released.
+#define OFF_HOLD_MS 1000
+#define SETUP_HOLD_MS 5000
 
 // Guarded by the LVGL lock, like the UI itself.
 static player_t player;
@@ -35,7 +38,9 @@ static bool connected, was_connected;
 static uint32_t lost_at, invited_at, played_at;
 static enum { LIT, DIM, SAVER, DARK } light;
 static lv_obj_t *shield;
-static bool inviting;
+static bool inviting, choosing_wifi;
+static bool screen_off; // with the button: stays so until the button or a touch
+static uint32_t screen_off_at;
 static uint32_t linked_at; // when the user last chose a product to link
 
 static void show_status(const char *text)
@@ -75,7 +80,7 @@ static void lost_timer(lv_timer_t *t)
     char hint[80] = "";
     if (lv_tick_elaps(since) >= HINT_AFTER_MS) {
         if (wifi) snprintf(hint, sizeof hint, "Hold here to choose a device");
-        else snprintf(hint, sizeof hint, "Can't join %s\nHold BOOT to change", wifi_ssid());
+        else snprintf(hint, sizeof hint, "Can't join %s\nHold BOOT 5 s to change", wifi_ssid());
     }
     ui_show_status("Searching…", hint);
 }
@@ -233,6 +238,7 @@ static bool music_plays(void)
 static void on_motion(void)
 {
     wifi_lifted();
+    if (screen_off) return;
     if (light != DARK || !connected || player.playing) {
         lv_display_trigger_activity(NULL);
     } else if (!inviting) {
@@ -258,9 +264,13 @@ static void light_invite(void)
 static void light_timer(lv_timer_t *t)
 {
     uint32_t idle = lv_display_get_inactive_time(NULL);
+    // Only a touch is activity then. One while pressing the button isn't meant to wake.
+    if (screen_off && idle + 500 < lv_tick_elaps(screen_off_at)) screen_off = false;
     if (music_plays()) played_at = lv_tick_get();
     int wanted = LIT;
-    if (idle >= REST_AFTER_MS) {
+    if (screen_off) {
+        wanted = DARK;
+    } else if (idle >= REST_AFTER_MS) {
         // A pause doesn't end the screensaver at once.
         bool pause = light == SAVER && lv_tick_elaps(played_at) < REST_AFTER_MS;
         wanted = music_plays() || pause ? SAVER : DARK;
@@ -319,6 +329,41 @@ static void turn_timer(lv_timer_t *t)
     ui_set_landscape(turns & 1);
 }
 
+static void check_button(void)
+{
+    static bool down, was_dark;
+    static uint32_t since;
+    static enum { SCREEN, TURN_OFF, SETUP } action;
+    bool pressed = board_button_pressed();
+    if (pressed && !down) {
+        since = lv_tick_get();
+        was_dark = light == DARK;
+        action = SCREEN;
+    } else if (pressed) {
+        int held = lv_tick_elaps(since);
+        int wanted = held >= SETUP_HOLD_MS ? SETUP : held >= OFF_HOLD_MS ? TURN_OFF : SCREEN;
+        if (wanted != (int)action) {
+            action = wanted;
+            screen_off = false;
+            lv_display_trigger_activity(NULL);
+            ui_show_notice(action == SETUP ? "Release to change Wi-Fi" : "Release to turn off");
+        }
+    } else if (down) {
+        if (action == SETUP) {
+            wifi_setup_and_restart();
+        } else if (action == TURN_OFF) {
+            board_off();
+        } else if (choosing_wifi) {
+            if (wifi_is_saved()) esp_restart(); // back to that one
+        } else {
+            screen_off = !was_dark;
+            screen_off_at = lv_tick_get();
+            if (was_dark) lv_display_trigger_activity(NULL);
+        }
+    }
+    down = pressed;
+}
+
 static void save_accent(int index)
 {
     nvs_handle_t nvs;
@@ -372,15 +417,14 @@ void app_main(void)
         show_status("Searching…");
         portal_start(ssid, password);
         lvgl_port_lock(0);
-        ui_show_setup(ssid, password);
+        ui_show_setup(ssid, password, wifi_is_saved() ? "Press BOOT to cancel" : "");
+        choosing_wifi = true;
         lvgl_port_unlock();
     }
 
-    for (int held = 0;; vTaskDelay(pdMS_TO_TICKS(100))) {
-        held = board_button_pressed() ? held + 100 : 0;
-        if (held >= FORGET_HOLD_MS) {
-            show_status("Restarting…");
-            wifi_forget_and_restart();
-        }
+    for (;; vTaskDelay(pdMS_TO_TICKS(20))) {
+        lvgl_port_lock(0);
+        check_button();
+        lvgl_port_unlock();
     }
 }

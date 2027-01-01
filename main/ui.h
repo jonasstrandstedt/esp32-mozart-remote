@@ -27,7 +27,8 @@ void ui_set_accent(int index);                              // a saved choice
 void ui_set_landscape(bool landscape);                      // after the display has rotated
 void ui_show_player(const player_t *player);                 // also hides status/setup screens
 void ui_show_status(const char *text, const char *hint);     // full screen with a spinner
-void ui_show_setup(const char *ssid, const char *password);  // full screen with QR code
+// Full screen with QR code, and optionally a line about how to get out of it.
+void ui_show_setup(const char *ssid, const char *password, const char *hint);
 
 // The list of devices, on top of everything else. The current one has a dot, and choosing it just
 // closes the list. With no current device ("") the list shows even if nobody asked for it.
@@ -42,4 +43,5 @@ void ui_show_dark(void);
 void ui_show_invite(void); // while dark
 void ui_woke(void);        // back to normal
 
+void ui_show_notice(const char *text);                       // full screen, over everything; stays
 void ui_toast(const char *text);                             // short notice over the player

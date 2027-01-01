@@ -161,7 +161,9 @@ int main(int argc, char **argv)
 
     ui_init(&(ui_actions_t){a_play, a_skip, a_volume, a_mute, a_preset, a_find, a_choose, a_accent,
                               a_find_peers, a_link, a_leave, a_shift});
-    ui_show_setup("esp32-mozart-remote", "k7wm3xpa");
+    ui_show_setup("esp32-mozart-remote", "k7wm3xpa", "Press BOOT to cancel");
+    save(out, "1-setup-cancel");
+    ui_show_setup("esp32-mozart-remote", "k7wm3xpa", "");
     save(out, "1-setup");
     ui_show_status("Searching…", "");
     save(out, "2-searching");
@@ -618,5 +620,9 @@ int main(int argc, char **argv)
         expect_page("still on presets", 2);
         run(3000);
     }
+    ui_show_notice("Release to turn off");
+    save(out, "7-turn-off");
+    ui_show_notice("Release to change Wi-Fi");
+    save(out, "7-change-wifi");
     return 0;
 }

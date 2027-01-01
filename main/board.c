@@ -12,6 +12,8 @@
 #include "esp_lcd_panel_commands.h"
 #include "esp_lvgl_port.h"
 #include "esp_pm.h"
+#include "esp_sleep.h"
+#include "esp_wifi.h"
 
 // Pins from Waveshare's ESP-IDF demo (the Arduino pins on their wiki page are for another board).
 #define PIN_SCLK 1
@@ -53,6 +55,7 @@ static esp_pm_lock_handle_t full_speed;
 
 static void backlight_init(void)
 {
+    gpio_hold_dis(PIN_LCD_BL);
     const ledc_timer_config_t timer = {
         .speed_mode = LEDC_LOW_SPEED_MODE,
         .timer_num = LEDC_TIMER_0,
@@ -265,6 +268,23 @@ void board_set_turns(int turns)
     bool sideways = turns & 1;
     esp_lcd_panel_set_gap(panel, sideways ? 0 : LCD_X_GAP, sideways ? LCD_X_GAP : 0);
     lv_display_set_rotation(display, (lv_display_rotation_t)turns); // also turns panel and touch
+}
+
+void board_off(void)
+{
+    vTaskPrioritySet(NULL, configMAX_PRIORITIES - 3); // nobody is to react to what stops now
+    set_backlight(0);
+    if (!asleep) {
+        vTaskDelay(pdMS_TO_TICKS(SCREEN_SETTLE_MS)); // it may just have woken
+        esp_lcd_panel_io_tx_param(panel_io, LCD_CMD_SLPIN, NULL, 0);
+    }
+    imu_write(0x08, 0x00); // accelerometer off
+    imu_write(0x02, 0x41); // and its clock
+    gpio_set_level(PIN_TOUCH_RST, 0);
+    esp_wifi_stop();
+    ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
+    gpio_hold_en(PIN_LCD_BL); // stays dark
+    esp_deep_sleep_start();
 }
 
 static void touch_init(void)
