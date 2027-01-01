@@ -6,6 +6,7 @@
 
 #define PRESET_COUNT 4
 #define PEERS_MAX 8
+#define ART_MAX 384
 
 // Another product, which can play along with this one.
 typedef struct {
@@ -21,6 +22,7 @@ typedef struct {
     char title[128];
     char artist[96];
     char source[48];
+    char art[ART_MAX];   // address of a picture of the cover, or ""
     bool playing;
     bool muted;
     int volume;          // 0-100

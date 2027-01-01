@@ -4,6 +4,7 @@
 
 #include "board.h"
 #include "core.h"
+#include "cover.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_system.h"
@@ -21,6 +22,7 @@
 #define DIM_AFTER_MS 60000
 #define REST_AFTER_MS 120000 // then the screensaver, or dark if nothing plays
 #define SAVER_LIGHT 20
+#define COVER_AHEAD_MS 5000 // fetched so long before the screensaver starts
 #define INVITE_LIGHT 20
 #define HICCUP_MS 6000
 #define LINK_WAIT_MS 5000 // for music to start, before linking a product
@@ -258,6 +260,23 @@ static void light_invite(void)
     board_backlight(LV_MIN(fade * INVITE_LIGHT / 1000, INVITE_LIGHT));
 }
 
+static char asked_cover[ART_MAX];
+
+static void on_cover(const char *url, const uint16_t *pixels, int w, int h)
+{
+    lvgl_port_lock(0);
+    if (!strcmp(url, asked_cover)) ui_show_cover(url, pixels, w, h);
+    lvgl_port_unlock();
+}
+
+static void get_cover(void)
+{
+    const char *url = ui_cover_wanted();
+    if (!url || !strcmp(url, asked_cover)) return;
+    strlcpy(asked_cover, url, sizeof asked_cover);
+    cover_want(url);
+}
+
 // Dims when unused. Then the song passes by in large letters while music plays; otherwise it goes
 // dark. A touch while dimmed also works as usual, but later, when no button can be seen, it only
 // wakes: a shield over everything takes that one touch.
@@ -267,6 +286,7 @@ static void light_timer(lv_timer_t *t)
     // Only a touch is activity then. One while pressing the button isn't meant to wake.
     if (screen_off && idle + 500 < lv_tick_elaps(screen_off_at)) screen_off = false;
     if (music_plays()) played_at = lv_tick_get();
+    if (music_plays() && !screen_off && idle + COVER_AHEAD_MS >= REST_AFTER_MS) get_cover();
     int wanted = LIT;
     if (screen_off) {
         wanted = DARK;
@@ -403,6 +423,7 @@ void app_main(void)
     lvgl_port_unlock();
 
     if (wifi_start()) {
+        cover_start(on_cover);
         lvgl_port_lock(0);
         lv_timer_create(light_timer, 50, NULL);
         lv_timer_create(lost_timer, 250, NULL);

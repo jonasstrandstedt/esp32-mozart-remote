@@ -1,6 +1,8 @@
 // The touch interface. LVGL only, so it can be previewed on a PC (tools/preview).
 // Every function must be called with the LVGL lock held.
 #pragma once
+#include <stdint.h>
+
 #include "device.h"
 #include "player.h"
 
@@ -41,6 +43,13 @@ void ui_show_devices(const device_t *list, int count, const char *current);
 void ui_show_saver(void);
 void ui_show_dark(void);
 void ui_show_invite(void); // while dark
+
+// The cover of the song is part of the screensaver. ui_cover_wanted gives the address of one that is
+// missing, or NULL; from then on the pixels of the previous one aren't used anymore. Answer with
+// ui_show_cover, with NULL pixels if there is none.
+#define UI_COVER 125 // largest width and height
+const char *ui_cover_wanted(void);
+void ui_show_cover(const char *url, const uint16_t *pixels, int w, int h);
 void ui_woke(void);        // back to normal
 
 void ui_show_notice(const char *text);                       // full screen, over everything; stays

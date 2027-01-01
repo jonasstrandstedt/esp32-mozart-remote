@@ -134,11 +134,15 @@ side by side; held sideways (landscape) they lie above each other, so you swipe 
 
 When nobody uses it, the screen dims after a minute. After two minutes:
 
-- **While music plays** the title and artist stand still for ten seconds, then pass by once in very
-  large letters, to be read from across the room (easiest in landscape), and so on. A new song starts
-  with the still view. Lift or touch the remote to get the controls back.
+- **While music plays** the cover, title and artist stand still for ten seconds, then the song passes by
+  once in very large letters, to be read from across the room (easiest in landscape), and so on. A new
+  song starts with the still view. Lift or touch the remote to get the controls back.
 - **With nothing playing** the screen is black. Moving the remote shows a faint "Some music?" for ten
   seconds, and a touch opens the presets. The middle page comes back when music starts.
+
+The product only sends an address for the cover, so the remote fetches it from the music service on the
+internet. This is the only thing it uses the internet for, and only for the screensaver. Songs without
+a cover show larger text instead.
 
 The touch that wakes the remote does nothing else. The times and light levels are at the top of
 `main/main.c`, and those of the screensaver at the top of `main/ui.c`.
@@ -186,6 +190,7 @@ The pictures of the screens in `docs` come from it, with another song in `events
 | `main/core.c` | Finding the product, notifications (WebSocket), commands (HTTP) |
 | `main/player.c` | Reads the product's JSON into `player_t` |
 | `main/ui.c` | The screens (LVGL) |
+| `main/cover.c`, `main/picture.c` | Fetching covers; reading JPEGs |
 | `main/wifi.c`, `main/portal.c` | Joining Wi-Fi; the setup page |
 | `main/history.c` | The latest connection problems, kept in flash and logged at start |
 | `main/board.c` | Pins, display, touch, accelerometer, backlight |

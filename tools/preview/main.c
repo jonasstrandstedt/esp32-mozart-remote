@@ -663,6 +663,82 @@ int main(int argc, char **argv)
         expect_page("still on presets", 2);
         run(3000);
     }
+    static uint16_t square[UI_COVER * UI_COVER]; // a made-up cover: a slope of colors with a white frame
+    for (int y = 0; y < UI_COVER; y++)
+        for (int x = 0; x < UI_COVER; x++) {
+            bool frame = x < 2 || y < 2 || x >= UI_COVER - 2 || y >= UI_COVER - 2;
+            square[y * UI_COVER + x] = frame ? 0xFFFF : (x / 4) << 11 | 20 << 5 | (31 - y / 5);
+        }
+    for (int landscape = 0; landscape < 2; landscape++) {
+        const char *kind = landscape ? "landscape" : "portrait";
+        int cx = landscape ? 14 + 10 : 86, cy = landscape ? 86 : 16 + 10; // inside the cover
+        char name[64];
+        w = landscape ? H : W;
+        h = landscape ? W : H;
+        lv_display_set_resolution(d, w, h);
+        ui_set_landscape(landscape);
+        ui_woke();
+        p.playing = true;
+        strcpy(p.title, "Concerto for Violoncello and Orchestra in B minor");
+        strcpy(p.artist, "Göteborgs Symfoniker");
+        snprintf(p.art, sizeof p.art, "http://a/%s", kind);
+        ui_show_player(&p);
+        const char *url = ui_cover_wanted();
+        bool ok = url && !strcmp(url, p.art);
+        ui_show_saver();
+        run(2500);
+        lv_refr_now(NULL);
+        ok = ok && leftmost_text() < 0; // waits for it
+        ui_show_cover(p.art, square, UI_COVER, UI_COVER);
+        run(1000);
+        lv_refr_now(NULL);
+        ok = ok && fb[cy * w + cx] && !ui_cover_wanted();
+        snprintf(name, sizeof name, "E-cover-long-%s", kind);
+        save(out, name);
+        printf("%s cover: waited for, then shown\n", ok ? "ok  " : "FAIL");
+        if (!ok) return 1;
+        strcpy(p.title, "Let you know");
+        strcpy(p.artist, "Seb Wildblood");
+        ui_show_player(&p);
+        run(1000);
+        lv_refr_now(NULL);
+        ok = fb[cy * w + cx] && !ui_cover_wanted(); // same album
+        snprintf(name, sizeof name, "E-cover-short-%s", kind);
+        save(out, name);
+        strcat(p.art, "2");
+        strcpy(p.title, "Radio");
+        ui_show_player(&p);
+        ok = ok && ui_cover_wanted();
+        ui_show_cover(p.art, NULL, 0, 0);
+        run(1000);
+        lv_refr_now(NULL);
+        ok = ok && !fb[cy * w + cx] && leftmost_text() > 0 && !ui_cover_wanted();
+        strcat(p.art, "3");
+        ui_show_player(&p);
+        ok = ok && ui_cover_wanted();
+        ui_woke();
+        ui_show_saver();
+        run(4000); // no answer
+        lv_refr_now(NULL);
+        ok = ok && leftmost_text() > 0;
+        ui_show_cover(p.art, square, 80, UI_COVER); // late, and narrow
+        run(500);
+        lv_refr_now(NULL);
+        ok = ok && !fb[cy * w + cx];
+        bool seen = false;
+        for (int t = 0; t < 40000 && !seen; t += 500) {
+            run(500);
+            lv_refr_now(NULL);
+            seen = fb[(landscape ? 30 : 20) * w + (landscape ? 76 : 86)] == 0xFFFF || fb[cy * w + (landscape ? 76 : 86)];
+            seen = seen && t > 12000;
+        }
+        ok = ok && seen;
+        printf("%s cover: same album, none, and too late\n", ok ? "ok  " : "FAIL");
+        if (!ok) return 1;
+        p.art[0] = '\0';
+        ui_show_player(&p);
+        ui_woke();
+    }
     ui_show_notice("Release to turn off");
     save(out, "7-turn-off");
     ui_show_notice("Release to change Wi-Fi");

@@ -45,6 +45,7 @@ static const uint32_t ACCENTS[] = {0xFFA53D, 0xFF7A66, 0xFF86BC, 0xB9A0FF, 0x62B
 #define SAVER_SPEED 110 // pixels per second
 #define SAVER_STILL_MS 10000
 #define SAVER_FADE_MS 600
+#define SAVER_WAIT_MS 3000 // at most, for the cover
 
 #define VIS_BARS 8
 #define VIS_PITCH 8
@@ -76,7 +77,10 @@ static lv_obj_t *overlay, *toast;
 static lv_obj_t *status_label, *hint_label; // in the overlay, or NULL
 static lv_obj_t *invite;                    // shown now and then while asleep, or NULL
 static lv_obj_t *saver, *saver_row, *saver_title, *saver_artist; // the song in large letters, or NULL
-static lv_obj_t *saver_still, *still_title, *still_artist; // the same, standing still
+static lv_obj_t *saver_still, *still_cover, *still_text, *still_title, *still_artist; // the same, standing still
+static bool still_waits;       // for its cover
+static lv_image_dsc_t cover;   // no data = none
+static char cover_url[ART_MAX]; // also set if it turned out that there is none
 static bool dark;                           // asleep with nothing playing
 static lv_obj_t *picker;                    // the list of devices or NULL
 static device_t devices[DEVICES_MAX];
@@ -1096,23 +1100,71 @@ static void move_saver(void *row, int32_t x)
     lv_obj_set_x(row, x);
 }
 
+static bool cover_is_missing(void)
+{
+    return shown.art[0] && strcmp(shown.art, cover_url);
+}
+
+// As high as the text needs, but at most so many lines: then it ends in "...".
+static void set_still(lv_obj_t *label, const lv_font_t *font, const char *value, int width, int lines)
+{
+    lv_point_t size;
+    lv_text_get_size(&size, value, font, 0, 0, width, LV_TEXT_FLAG_NONE);
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_obj_set_size(label, width, LV_MIN(size.y, lines * lv_font_get_line_height(font)));
+    lv_label_set_text(label, value);
+    if (value[0]) lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
+}
+
+// With a cover beside the text (landscape) or above it, the text is smaller.
+static void layout_still(void)
+{
+    const char *title = lv_label_get_text(saver_title), *artist = lv_label_get_text(saver_artist);
+    bool with_cover = cover.data && shown.art[0] && !cover_is_missing();
+    bool beside = with_cover && landscape;
+    int w = landscape ? LONG : SHORT, h = landscape ? SHORT : LONG, text_w = w - 2 * MARGIN, text_h = h;
+    if (with_cover) {
+        lv_image_set_src(still_cover, &cover);
+        lv_obj_remove_flag(still_cover, LV_OBJ_FLAG_HIDDEN);
+        if (beside) lv_obj_align(still_cover, LV_ALIGN_LEFT_MID, 14, 0);
+        else lv_obj_align(still_cover, LV_ALIGN_TOP_MID, 0, 16);
+        if (beside) text_w = w - 14 - UI_COVER - 12 - MARGIN;
+        else text_h = h - 16 - UI_COVER - 4;
+    } else {
+        lv_obj_add_flag(still_cover, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_set_size(still_text, text_w, text_h);
+    lv_obj_align(still_text, beside ? LV_ALIGN_RIGHT_MID : LV_ALIGN_BOTTOM_MID, beside ? -MARGIN : 0, 0);
+    lv_obj_set_style_text_align(still_title, beside ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_align(still_artist, beside ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_CENTER, 0);
+    // Larger would split ordinary words.
+    const lv_font_t *font = with_cover ? &font_text_22 : landscape ? &font_text_36 : &font_text_28;
+    set_still(still_title, font, title, text_w, with_cover ? 3 : landscape ? 2 : 4);
+    set_still(still_artist, font, artist, text_w, with_cover || !landscape ? 2 : 1);
+}
+
 static void fade_still(void *still, int32_t t)
 {
+    if (t > 0) still_waits = false;
     int edge = LV_MIN(t, SAVER_STILL_MS + 2 * SAVER_FADE_MS - t); // the time to the nearest end
-    lv_obj_set_style_text_opa(still, LV_MIN(edge, SAVER_FADE_MS) * 255 / SAVER_FADE_MS, 0);
+    lv_obj_set_style_opa(still, LV_MIN(edge, SAVER_FADE_MS) * 255 / SAVER_FADE_MS, 0);
 }
 
 static void saver_scroll(lv_anim_t *ended);
 
 static void saver_stand(lv_anim_t *ended)
 {
-    (void)ended;
+    layout_still();
+    fade_still(saver_still, 0);
+    still_waits = !ended && cover_is_missing(); // later it has had its chance
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, saver_still);
     lv_anim_set_exec_cb(&a, fade_still);
     lv_anim_set_values(&a, 0, SAVER_STILL_MS + 2 * SAVER_FADE_MS);
     lv_anim_set_duration(&a, SAVER_STILL_MS + 2 * SAVER_FADE_MS);
+    lv_anim_set_delay(&a, still_waits ? SAVER_WAIT_MS : 0);
     lv_anim_set_completed_cb(&a, saver_scroll);
     lv_anim_start(&a);
 }
@@ -1131,20 +1183,6 @@ static void saver_scroll(lv_anim_t *ended)
     lv_anim_start(&a);
 }
 
-// As high as the text needs, but at most so many lines: then it ends in "...".
-static void set_still(lv_obj_t *label, const char *value, int lines)
-{
-    const lv_font_t *font = landscape ? &font_text_36 : &font_text_28; // larger would split words
-    int width = lv_obj_get_content_width(saver) - 2 * MARGIN;
-    lv_point_t size;
-    lv_text_get_size(&size, value, font, 0, 0, width, LV_TEXT_FLAG_NONE);
-    lv_obj_set_style_text_font(label, font, 0);
-    lv_obj_set_size(label, width, LV_MIN(size.y, lines * lv_font_get_line_height(font)));
-    lv_label_set_text(label, value);
-    if (value[0]) lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
-}
-
 // The song stands still for a while, then passes once from right to left, and so on. A new song
 // starts from the beginning.
 static void update_saver(bool restart)
@@ -1157,8 +1195,6 @@ static void update_saver(bool restart)
     set_text(saver_artist, shown.artist);
     lv_obj_set_style_text_font(saver_row, landscape ? &font_text_96 : &font_text_64, 0);
     lv_obj_update_layout(saver);
-    set_still(still_title, title, landscape ? 2 : 4);
-    set_still(still_artist, shown.artist, landscape ? 1 : 2);
 
     lv_anim_delete(saver_still, NULL);
     lv_anim_delete(saver_row, NULL);
@@ -1198,12 +1234,38 @@ void ui_show_saver(void)
     lv_obj_remove_local_style_prop(saver_artist, LV_STYLE_TEXT_FONT, 0);
 
     saver_still = plain(saver, 0, 0, LV_PCT(100), LV_PCT(100));
-    centered_column(saver_still, 8);
-    still_title = text(saver_still, &font_text_36, WHITE);
-    still_artist = tint(text(saver_still, &font_text_36, WHITE), 0);
+    still_cover = lv_image_create(saver_still);
+    lv_obj_set_size(still_cover, UI_COVER, UI_COVER);
+    lv_image_set_inner_align(still_cover, LV_IMAGE_ALIGN_CENTER);
+    still_text = plain(saver_still, 0, 0, 0, 0);
+    centered_column(still_text, 8);
+    still_title = text(still_text, &font_text_36, WHITE);
+    still_artist = tint(text(still_text, &font_text_36, WHITE), 0);
     lv_label_set_long_mode(still_title, LV_LABEL_LONG_MODE_DOTS);
     lv_label_set_long_mode(still_artist, LV_LABEL_LONG_MODE_DOTS);
     update_saver(true);
+}
+
+const char *ui_cover_wanted(void)
+{
+    if (!cover_is_missing()) return NULL;
+    cover.data = NULL;
+    cover_url[0] = '\0';
+    if (saver) lv_obj_add_flag(still_cover, LV_OBJ_FLAG_HIDDEN);
+    return shown.art;
+}
+
+void ui_show_cover(const char *url, const uint16_t *pixels, int w, int h)
+{
+    strncpy(cover_url, url, sizeof cover_url - 1);
+    cover = (lv_image_dsc_t){
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = w, .h = h, .stride = w * 2},
+        .data_size = w * h * 2,
+        .data = (const uint8_t *)pixels,
+    };
+    if (!saver || !still_waits) return; // else it's shown the next time the song stands still
+    lv_anim_delete(saver_still, NULL);
+    saver_stand(NULL);
 }
 
 void ui_show_dark(void)

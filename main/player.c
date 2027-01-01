@@ -48,6 +48,21 @@ static int get_int(const cJSON *obj, const char *key, int fallback)
     return cJSON_IsNumber(item) ? item->valueint : fallback;
 }
 
+// The medium one is enough here. Addresses can't be cut off, so a longer one is left out.
+static const char *find_art(const cJSON *art)
+{
+    const char *best = "";
+    const cJSON *a;
+    cJSON_ArrayForEach(a, art) {
+        const char *url = get_string(a, "url"), *size = get_string(a, "size");
+        if (!url || strncmp(url, "http", 4) || strlen(url) >= ART_MAX) continue;
+        bool medium = size && !strcmp(size, "medium");
+        if (medium || !best[0]) best = url;
+        if (medium) break;
+    }
+    return best;
+}
+
 static bool apply(player_t *p, const char *type, const cJSON *data)
 {
     if (!strcmp(type, "WebSocketEventPlaybackState")) {
@@ -64,6 +79,7 @@ static bool apply(player_t *p, const char *type, const cJSON *data)
         copy_text(p->title, sizeof p->title, get_string(data, "title"));
         copy_text(p->artist, sizeof p->artist, get_string(data, "artistName"));
         p->duration = get_int(data, "totalDurationSeconds", 0);
+        copy_text(p->art, sizeof p->art, find_art(cJSON_GetObjectItem(data, "art")));
         copy_text(p->leader, sizeof p->leader, get_string(cJSON_GetObjectItem(data, "remoteLeader"), "friendlyName"));
         return true;
     }
