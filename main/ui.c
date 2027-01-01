@@ -302,7 +302,7 @@ static void on_touch(lv_event_t *e)
             if (LV_ABS(back) >= SWIPE_START && LV_ABS(back) > LV_ABS(louder)) {
                 gesture = GESTURE_SWIPE;
                 go_to_page(LV_CLAMP(0, page + (back > 0 ? -1 : 1), PAGE_COUNT - 1), LV_ANIM_ON);
-            } else if (page != PAGE_PRESETS && LV_ABS(louder) >= DRAG_START && LV_ABS(louder) > 2 * LV_ABS(back)) {
+            } else if (LV_ABS(louder) >= DRAG_START && LV_ABS(louder) > 2 * LV_ABS(back)) {
                 gesture = GESTURE_VOLUME;
                 vol.start = point; // start from here, so the volume doesn't jump
                 louder = 0;

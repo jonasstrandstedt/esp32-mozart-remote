@@ -510,6 +510,11 @@ int main(int argc, char **argv)
         int px = landscape ? 238 : 86, py = landscape ? 40 : 116;
         drag(px, py, px, py);
         expect("tap preset 2", "preset=2 ");
+        // Start on a preset: only the volume may change.
+        if (landscape) drag(162, 40, 242, 40);
+        else drag(86, 200, 86, 120);
+        expect("drag on the presets", "vol=41 vol=46 ");
+        expect_page("still on presets", 2);
         run(3000);
     }
     return 0;

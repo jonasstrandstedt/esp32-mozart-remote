@@ -105,9 +105,9 @@ side by side; held sideways (landscape) they lie above each other, so you swipe 
 | Large buttons and the volume | The song, play/pause and next | The product's four presets |
 
 - **Volume:** drag along the long side of the screen: up and down in portrait, right (louder) and left
-  in landscape. It works on every page but the presets, also on the buttons. It moves relative to your
-  finger, so a touch never jumps to a loud level. If the product is muted, the middle page says
-  so, and changing the volume unmutes it.
+  in landscape. It works on every page, also on the buttons. It moves relative to your finger, so a
+  touch never jumps to a loud level. If the product is muted, the middle page says so, and changing
+  the volume unmutes it.
 - **Change product or accent color:** hold a finger on the song for a second. Tap the current product
   (the one with a dot) to close the list.
 
