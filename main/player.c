@@ -64,6 +64,7 @@ static bool apply(player_t *p, const char *type, const cJSON *data)
         copy_text(p->title, sizeof p->title, get_string(data, "title"));
         copy_text(p->artist, sizeof p->artist, get_string(data, "artistName"));
         p->duration = get_int(data, "totalDurationSeconds", 0);
+        copy_text(p->leader, sizeof p->leader, get_string(cJSON_GetObjectItem(data, "remoteLeader"), "friendlyName"));
         return true;
     }
     if (!strcmp(type, "WebSocketEventSourceChange")) {
@@ -74,6 +75,12 @@ static bool apply(player_t *p, const char *type, const cJSON *data)
         p->volume = get_int(cJSON_GetObjectItem(data, "level"), "level", p->volume);
         const cJSON *muted = cJSON_GetObjectItem(cJSON_GetObjectItem(data, "muted"), "muted");
         if (cJSON_IsBool(muted)) p->muted = cJSON_IsTrue(muted);
+        return true;
+    }
+    if (!strcmp(type, "WebSocketEventBeolinkJoinResult")) {
+        const char *status = get_string(data, "status"), *error = get_string(data, "error");
+        if (!status || strcmp(status, "failed")) return false;
+        copy_text(p->link_error, sizeof p->link_error, error && error[0] ? error : "unknown");
         return true;
     }
     return false;
@@ -106,4 +113,48 @@ bool player_apply_presets(player_t *p, const char *json, size_t len)
     }
     cJSON_Delete(root);
     return true;
+}
+
+static bool listens(const cJSON *listeners, const char *jid)
+{
+    const cJSON *item;
+    cJSON_ArrayForEach(item, listeners) {
+        const char *other = get_string(item, "jid");
+        if (other && !strcmp(other, jid)) return true;
+    }
+    return false;
+}
+
+static bool is_waiting(const player_t *p, const char *jid)
+{
+    for (int i = 0; i < p->peer_count; i++)
+        if (!strcmp(p->peers[i].jid, jid)) return p->peers[i].waiting;
+    return false;
+}
+
+bool player_apply_peers(player_t *p, const char *peers_json, const char *listeners_json)
+{
+    cJSON *peers = cJSON_Parse(peers_json), *listeners = cJSON_Parse(listeners_json);
+    bool ok = cJSON_IsArray(peers) && cJSON_IsArray(listeners);
+    if (ok) {
+        static peer_t list[PEERS_MAX]; // too large for the stack; callers hold the LVGL lock
+        int count = 0;
+        const cJSON *item;
+        cJSON_ArrayForEach(item, peers) {
+            const char *jid = get_string(item, "jid"), *name = get_string(item, "friendlyName");
+            if (count == PEERS_MAX) break;
+            if (!jid || strlen(jid) >= sizeof list->jid) continue;
+            peer_t *peer = &list[count++];
+            memset(peer, 0, sizeof *peer);
+            copy_text(peer->name, sizeof peer->name, name && name[0] ? name : jid);
+            strcpy(peer->jid, jid);
+            peer->waiting = is_waiting(p, jid);
+            peer->linked = peer->waiting || listens(listeners, jid);
+        }
+        memcpy(p->peers, list, sizeof list);
+        p->peer_count = count;
+    }
+    cJSON_Delete(peers);
+    cJSON_Delete(listeners);
+    return ok;
 }

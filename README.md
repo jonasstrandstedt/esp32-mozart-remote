@@ -113,6 +113,13 @@ side by side; held sideways (landscape) they lie above each other, so you swipe 
 
   ![Two products to choose from, above six accent colors](docs/devices.png)
 
+- **Play on more products:** hold a finger on the play button for a second, and tap the products that
+  should play along. Tap again to stop one. If the music is paused, it starts. Each product keeps its
+  own volume, and the remote changes only that of the product it controls. While products are linked,
+  the middle page shows "+" and the other product's name instead of the source.
+
+  ![Two products to link, one of them linked](docs/linking.png)
+
 - **Portrait or landscape:** the picture turns with the remote; lying flat keeps the last one.
 - **Change Wi-Fi:** hold the BOOT button for 3 seconds while it is running.
 

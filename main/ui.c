@@ -33,7 +33,7 @@ static const uint32_t ACCENTS[] = {0xFFA53D, 0xFF7A66, 0xFF86BC, 0xB9A0FF, 0x62B
 #define VOLUME_HOLD_MS 1200        // ignore the Core's echo this long after a drag
 #define VOLUME_POPUP_MS 700        // the big number stays this long after a drag
 #define TOAST_MS 2500
-#define HOLD_MS 700 // on the song: choose a device
+#define HOLD_MS 700 // on the song: choose a device; on play: choose where else to play
 
 #define INVITE_BARS 7
 #define INVITE_PITCH 16
@@ -72,9 +72,10 @@ static lv_obj_t *status_label, *hint_label; // in the overlay, or NULL
 static lv_obj_t *invite;                    // shown now and then while asleep, or NULL
 static lv_obj_t *saver, *saver_row, *saver_title, *saver_artist; // the song in large letters, or NULL
 static bool dark;                           // asleep with nothing playing
-static lv_obj_t *picker;                    // the list of devices, or NULL
+static lv_obj_t *picker;                    // the list of devices or of products to link, or NULL
+static bool picking_links;                  // it is the latter
 static device_t devices[DEVICES_MAX];
-#define PICKER_AGAIN -1
+enum { PICKER_AGAIN = -1, PICKER_DONE = -2, PICKER_LEAVE = -3 };
 static lv_timer_t *toast_timer;
 
 static struct {
@@ -211,6 +212,18 @@ static void on_play(lv_event_t *e)
     bool play = !shown.playing;
     show_playing(play); // at once; the Core's own event follows
     act.play(play);
+}
+
+static void show_links(void);
+
+static void on_hold_play(lv_event_t *e)
+{
+    (void)e;
+    if (!was_tap()) return;
+    moved = true; // so that lifting the finger doesn't press the button
+    vol.pressed = false;
+    show_links();
+    act.find_peers(); // there may be news
 }
 
 static void on_skip(lv_event_t *e)
@@ -415,6 +428,7 @@ static void build_player(lv_obj_t *parent)
 
     play_buttons[0] = tint_button(icon_button(parent, WHITE, LV_SYMBOL_PLAY, on_play, NULL));
     next_buttons[0] = icon_button(parent, WHITE, LV_SYMBOL_NEXT, on_skip, (void *)1);
+    lv_obj_add_event_cb(play_buttons[0], on_hold_play, LV_EVENT_LONG_PRESSED, NULL);
     lv_obj_add_event_cb(parent, on_touch, LV_EVENT_ALL, NULL);
 }
 
@@ -430,6 +444,7 @@ static void build_controls(lv_obj_t *parent)
     lv_label_set_text(level_minus, LV_SYMBOL_MINUS);
     level_plus = text(parent, &lv_font_montserrat_20, GREY);
     lv_label_set_text(level_plus, LV_SYMBOL_PLUS);
+    lv_obj_add_event_cb(play_buttons[1], on_hold_play, LV_EVENT_LONG_PRESSED, NULL);
     lv_obj_add_event_cb(parent, on_touch, LV_EVENT_ALL, NULL);
 }
 
@@ -553,10 +568,35 @@ void ui_init(const ui_actions_t *actions)
     show_page(page);
     layout();
 
-    player_t empty = {0};
+    static const player_t empty;
     ui_show_player(&empty);
     lv_timer_create(on_tick, 100, NULL);
     lv_timer_create(on_visualizer, VIS_MS, NULL);
+}
+
+// The line above the title: the source or, as there is no room for both, who plays along.
+static void show_source(void)
+{
+    char buf[sizeof shown.source + 16];
+    const char *other = "";
+    int linked = 0;
+    for (int i = 0; i < shown.peer_count; i++) {
+        if (!shown.peers[i].linked) continue;
+        other = shown.peers[i].name;
+        linked++;
+    }
+    if (shown.muted) snprintf(buf, sizeof buf, "Muted");
+    else if (shown.leader[0]) snprintf(buf, sizeof buf, "+ %s", shown.leader);
+    else if (linked > 1) snprintf(buf, sizeof buf, "+ %d products", linked);
+    else if (linked) snprintf(buf, sizeof buf, "+ %s", other);
+    else snprintf(buf, sizeof buf, "%s", shown.source);
+    set_text(source_label, buf);
+}
+
+static bool links_differ(const player_t *p)
+{
+    return p->peer_count != shown.peer_count || strcmp(p->leader, shown.leader) ||
+           memcmp(p->peers, shown.peers, sizeof shown.peers);
 }
 
 void ui_show_player(const player_t *p)
@@ -565,10 +605,12 @@ void ui_show_player(const player_t *p)
         lv_obj_delete(overlay);
         overlay = status_label = NULL;
     }
+    bool new_links = links_differ(p);
     shown = *p;
+    if (new_links && picker && picking_links) show_links();
     if (presets_offered && p->playing) go_to_page(PAGE_PLAYER, LV_ANIM_ON);
 
-    set_text(source_label, p->muted ? "Muted" : p->source);
+    show_source();
     set_text(title_label, p->title[0] ? p->title : "Nothing playing");
     set_text(artist_label, p->artist);
     char song[sizeof p->artist + sizeof p->title + 8];
@@ -656,7 +698,7 @@ void ui_show_status(const char *value, const char *hint)
     else lv_obj_add_flag(hint_label, LV_OBJ_FLAG_HIDDEN);
 }
 
-/* ---------- choosing a device ---------- */
+/* ---------- choosing a device, or products to link ---------- */
 
 static void close_picker(void)
 {
@@ -667,6 +709,7 @@ static void close_picker(void)
 static void new_picker(void)
 {
     close_picker();
+    picking_links = false;
     picker = plain(lv_layer_top(), 0, 0, LV_PCT(100), LV_PCT(100));
     lv_obj_add_flag(picker, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(picker, LV_DIR_VER);
@@ -684,7 +727,13 @@ static void on_picker_button(lv_event_t *e)
         act.find_devices();
         return;
     }
+    if (picking_links && i >= 0) { // the list stays, to show the result
+        act.link(i, !shown.peers[i].linked);
+        return;
+    }
     close_picker();
+    if (i == PICKER_LEAVE) act.leave();
+    if (i < 0) return;
     act.choose(&devices[i]); // choosing the current one just closes the list
 }
 
@@ -697,6 +746,46 @@ static lv_obj_t *picker_button(const char *value, int height, int action)
     lv_obj_set_style_max_height(label, 2 * lv_font_get_line_height(&font_text_18), 0);
     lv_obj_center(label);
     return btn;
+}
+
+static void quiet_picker_button(const char *value, int action)
+{
+    lv_obj_t *btn = picker_button(value, 36, action);
+    lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), GREY, 0);
+}
+
+// Centred if it fits, from the top if it has to scroll.
+static void settle_picker(void)
+{
+    lv_obj_update_layout(picker);
+    if (lv_obj_get_scroll_bottom(picker) > 0 || lv_obj_get_scroll_top(picker) > 0)
+        lv_obj_set_flex_align(picker, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+}
+
+// The other products, the linked ones in the accent color. Made anew whenever something changes.
+static void show_links(void)
+{
+    int scrolled = picker && picking_links ? lv_obj_get_scroll_y(picker) : 0;
+    new_picker();
+    picking_links = true;
+    if (shown.leader[0]) {
+        char buf[sizeof shown.leader + 16];
+        snprintf(buf, sizeof buf, "Playing from\n%s", shown.leader);
+        wrapped(picker, &font_text_18, WHITE, buf);
+        picker_button("Unlink", 50, PICKER_LEAVE);
+    } else {
+        wrapped(picker, &font_text_14, GREY, shown.peer_count ? "Play also on" : "No other products found");
+        for (int i = 0; i < shown.peer_count; i++) {
+            lv_obj_t *btn = picker_button(shown.peers[i].name, 50, i);
+            if (!shown.peers[i].linked) continue;
+            tint_button(btn);
+            lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), lv_color_black(), 0);
+        }
+    }
+    quiet_picker_button("Done", PICKER_DONE);
+    settle_picker();
+    lv_obj_scroll_to_y(picker, scrolled, LV_ANIM_OFF);
 }
 
 static void mark_accent(lv_obj_t *row)
@@ -742,7 +831,7 @@ void ui_show_device_search(void)
 
 void ui_show_devices(const device_t *list, int count, const char *current)
 {
-    if (!picker && current[0]) return;
+    if ((!picker || picking_links) && current[0]) return;
     new_picker();
     memcpy(devices, list, count * sizeof *list);
     for (int i = 0; i < count; i++) {
@@ -754,14 +843,9 @@ void ui_show_devices(const device_t *list, int count, const char *current)
     if (current[0]) {
         add_accents();
     } else { // the first choice; later the current device closes the list
-        lv_obj_t *btn = picker_button("Search again", 36, PICKER_AGAIN);
-        lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), GREY, 0);
+        quiet_picker_button("Search again", PICKER_AGAIN);
     }
-    // Centred if it fits, from the top if it has to scroll.
-    lv_obj_update_layout(picker);
-    if (lv_obj_get_scroll_bottom(picker) > 0 || lv_obj_get_scroll_top(picker) > 0)
-        lv_obj_set_flex_align(picker, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    settle_picker();
 }
 
 void ui_show_setup(const char *ssid, const char *password)

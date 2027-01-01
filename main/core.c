@@ -25,6 +25,7 @@
 #define LOST BIT0
 #define SWITCH BIT1 // the user chose another device, in `pending`
 #define MESSAGE_MAX 8192
+#define PEERS_JSON_MAX 3072
 #define SCAN_ROUNDS 7
 #define VOLUME_RETRY_MS 200
 
@@ -40,10 +41,12 @@ static SemaphoreHandle_t scanning;
 static volatile bool online;
 static struct { int event, type, sock_errno, close_code; } loss; // why the connection ended
 
-typedef enum { CMD_PLAY, CMD_PAUSE, CMD_NEXT, CMD_PREV, CMD_VOLUME, CMD_MUTE, CMD_PRESET, CMD_SCAN } command_type_t;
+typedef enum { CMD_PLAY, CMD_PAUSE, CMD_NEXT, CMD_PREV, CMD_VOLUME, CMD_MUTE, CMD_PRESET, CMD_SCAN,
+               CMD_PEERS, CMD_LINK, CMD_UNLINK, CMD_LEAVE } command_type_t;
 typedef struct {
     command_type_t type;
     int value;
+    char jid[72];
 } command_t;
 
 /* ---------- discovery ---------- */
@@ -161,6 +164,15 @@ static void load_presets(void)
     free(buf);
 }
 
+static void load_peers(void)
+{
+    char *peers = malloc(PEERS_JSON_MAX), *listeners = malloc(PEERS_JSON_MAX);
+    if (peers && listeners && get("/api/v1/beolink/peers", peers, PEERS_JSON_MAX) &&
+        get("/api/v1/beolink/listeners", listeners, PEERS_JSON_MAX)) cb.peers(peers, listeners);
+    free(peers);
+    free(listeners);
+}
+
 /* ---------- which device ---------- */
 
 static void load_choice(void)
@@ -238,7 +250,7 @@ bool core_choose(const device_t *device)
 
 static bool run(command_t c)
 {
-    char path[64], body[32];
+    char path[112], body[32];
     switch (c.type) {
     case CMD_PLAY: return send_json(HTTP_METHOD_POST, "/api/v1/playback/command/play", "{}");
     case CMD_PAUSE: return send_json(HTTP_METHOD_POST, "/api/v1/playback/command/pause", "{}");
@@ -259,6 +271,14 @@ static bool run(command_t c)
         cb.devices(list, count, chosen.host);
         return true;
     }
+    case CMD_PEERS:
+        load_peers();
+        return true;
+    case CMD_LINK: // whether it worked arrives as an event
+    case CMD_UNLINK:
+        snprintf(path, sizeof path, "/api/v1/beolink/%s/%s", c.type == CMD_LINK ? "expand" : "unexpand", c.jid);
+        return send_json(HTTP_METHOD_POST, path, "{}");
+    case CMD_LEAVE: return send_json(HTTP_METHOD_POST, "/api/v1/beolink/leave", "{}");
     }
     return false;
 }
@@ -281,11 +301,14 @@ static void command_task(void *arg)
     }
 }
 
-static void enqueue(command_type_t type, int value)
+static void enqueue_for(command_type_t type, int value, const char *jid)
 {
-    const command_t c = {type, value};
+    command_t c = {.type = type, .value = value};
+    strlcpy(c.jid, jid, sizeof c.jid);
     if (!xQueueSend(commands, &c, 0)) ESP_LOGW(TAG, "command dropped");
 }
+
+static void enqueue(command_type_t type, int value) { enqueue_for(type, value, ""); }
 
 void core_play(bool play) { enqueue(play ? CMD_PLAY : CMD_PAUSE, 0); }
 void core_skip(bool forward) { enqueue(forward ? CMD_NEXT : CMD_PREV, 0); }
@@ -293,6 +316,9 @@ void core_volume(int level) { enqueue(CMD_VOLUME, level); }
 void core_mute(bool mute) { enqueue(CMD_MUTE, mute); }
 void core_preset(int slot) { enqueue(CMD_PRESET, slot); }
 void core_scan(void) { enqueue(CMD_SCAN, 0); }
+void core_find_peers(void) { enqueue(CMD_PEERS, 0); }
+void core_link(const char *jid, bool linked) { enqueue_for(linked ? CMD_LINK : CMD_UNLINK, 0, jid); }
+void core_leave(void) { enqueue(CMD_LEAVE, 0); }
 
 /* ---------- notifications ---------- */
 
@@ -311,6 +337,7 @@ static void on_websocket(void *arg, esp_event_base_t base, int32_t id, void *eve
         lost_noted = false;
         ESP_LOGI(TAG, "connected");
         cb.connected();
+        core_find_peers();
         break;
     case WEBSOCKET_EVENT_DATA:
         // Text (1) or continuation (0); long messages arrive in pieces.
@@ -326,6 +353,8 @@ static void on_websocket(void *arg, esp_event_base_t base, int32_t id, void *eve
         }
         if (e->fin && e->payload_offset + e->data_len >= e->payload_len && !overflow && used) {
             cb.event(message, used);
+            // The event only says that the linked products changed, not which they are.
+            if (memmem(message, used, "\"beolinkListeners\"", 18)) core_find_peers();
             used = 0;
         }
         break;

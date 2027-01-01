@@ -73,6 +73,9 @@ static void a_preset(int v) { note("preset", v); }
 static void a_find(void) { note("find", 1); }
 static void a_choose(const device_t *d) { note("choose", d->host[0]); }
 static void a_accent(int i) { note("accent", i); }
+static void a_find_peers(void) { note("peers", 1); }
+static void a_link(int i, bool v) { note(v ? "link" : "unlink", i); }
+static void a_leave(void) { note("leave", 1); }
 static void expect(const char *step, const char *want)
 {
     bool ok = !strcmp(log_text, want);
@@ -150,7 +153,8 @@ int main(int argc, char **argv)
     lv_indev_set_read_cb(in, read_touch);
     lv_timer_set_period(lv_indev_get_read_timer(in), 15); // as in main/board.c
 
-    ui_init(&(ui_actions_t){a_play, a_skip, a_volume, a_mute, a_preset, a_find, a_choose, a_accent});
+    ui_init(&(ui_actions_t){a_play, a_skip, a_volume, a_mute, a_preset, a_find, a_choose, a_accent,
+                              a_find_peers, a_link, a_leave});
     ui_show_setup("esp32-mozart-remote", "k7wm3xpa");
     save(out, "1-setup");
     ui_show_status("Searching…", "");
@@ -305,7 +309,50 @@ int main(int argc, char **argv)
         expect("hold on the song", "find=1 ");
         move(play_x, play_y, play_x, play_y, 900);
         lift(100);
-        expect("hold on play only plays", "play=1 ");
+        expect("hold on play", "peers=1 ");
+        snprintf(name, sizeof name, "D-no-peers-%s", kind);
+        save(out, name);
+        const char *const two = "[{\"friendlyName\":\"Beosound A5\",\"jid\":\"1.2.3@x\"},"
+                                "{\"friendlyName\":\"Living room\",\"jid\":\"1.2.4@x\"}]";
+        if (!player_apply_peers(&p, two, "[]") || p.peer_count != 2) { puts("FAIL peers"); return 1; }
+        ui_show_player(&p); // the open list fills in
+        run(50);
+        int row1 = landscape ? 65 : 138; // title 18, rows 50, done 36, gaps 6: centred
+        drag(w / 2, row1, w / 2, row1);
+        expect("link first product", "link=0 ");
+        player_apply_peers(&p, two, "[{\"jid\":\"1.2.3@x\"}]");
+        ui_show_player(&p);
+        snprintf(name, sizeof name, "D-linked-%s", kind);
+        save(out, name);
+        drag(w / 2, row1, w / 2, row1);
+        expect("unlink it", "unlink=0 ");
+        drag(w / 2, row1 + 56, w / 2, row1 + 56);
+        expect("link second product", "link=1 ");
+        drag(w / 2, row1 + 105, w / 2, row1 + 105);
+        expect("done", "");
+        snprintf(name, sizeof name, "D-player-linked-%s", kind);
+        save(out, name);
+        drag(play_x, play_y, play_x, play_y);
+        expect("play after the list", "play=1 ");
+        ui_show_player(&p);
+        const char *const following = "{\"eventType\":\"WebSocketEventPlaybackMetadata\",\"eventData\":{"
+            "\"title\":\"Song\",\"artistName\":\"Artist\",\"remoteLeader\":{\"friendlyName\":\"Beoconnect Core\"}}}";
+        player_t alone = p;
+        player_apply_event(&p, following, strlen(following));
+        ui_show_player(&p);
+        snprintf(name, sizeof name, "D-player-following-%s", kind);
+        save(out, name);
+        move(play_x, play_y, play_x, play_y, 900);
+        lift(100);
+        expect("hold on play, following", "peers=1 ");
+        snprintf(name, sizeof name, "D-following-%s", kind);
+        save(out, name);
+        drag(w / 2, landscape ? 87 : 161, w / 2, landscape ? 87 : 161);
+        expect("unlink from leader", "leave=1 ");
+        p = alone;
+        p.peer_count = 0;
+        memset(p.peers, 0, sizeof p.peers);
+        ui_show_player(&p);
         const device_t list[] = {{"Beosound A5", "a", "1"}, {"Beoconnect Core", "b", "2"}};
         ui_show_devices(list, 2, "b");
         run(50);

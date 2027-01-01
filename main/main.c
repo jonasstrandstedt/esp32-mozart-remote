@@ -1,5 +1,6 @@
 // esp32-mozart-remote: a small touch remote for B&O Mozart products such as the Beoconnect Core.
 #include <stdio.h>
+#include <string.h>
 
 #include "board.h"
 #include "core.h"
@@ -21,6 +22,7 @@
 #define SAVER_LIGHT 20
 #define INVITE_LIGHT 20
 #define HICCUP_MS 6000
+#define LINK_WAIT_MS 5000 // for music to start, before linking a product
 #define HINT_AFTER_MS 10000 // what to do if searching takes this long
 #define TURN_CHECK_MS 100
 #define TURN_STABLE 4 // equal readings in a row before the picture turns
@@ -33,6 +35,7 @@ static uint32_t lost_at, invited_at, played_at;
 static enum { LIT, DIM, SAVER, DARK } light;
 static lv_obj_t *shield;
 static bool inviting;
+static uint32_t linked_at; // when the user last chose a product to link
 
 static void show_status(const char *text)
 {
@@ -86,7 +89,7 @@ static void on_devices(const device_t *list, int count, const char *current)
 static void on_switched(void)
 {
     lvgl_port_lock(0);
-    player = (player_t){0};
+    memset(&player, 0, sizeof player); // large for a temporary on the stack
     lvgl_port_unlock();
 }
 
@@ -112,16 +115,73 @@ static void on_presets(const char *json, size_t len)
     lvgl_port_unlock();
 }
 
+static void on_peers(const char *peers, const char *listeners)
+{
+    lvgl_port_lock(0);
+    if (player_apply_peers(&player, peers, listeners) && connected) ui_show_player(&player);
+    lvgl_port_unlock();
+}
+
+// The next one comes from the UI, which already holds the lock. Only playing music can be shared, so
+// if it's paused it has to start first; link_timer does the rest.
+static void link_peer(int i, bool linked)
+{
+    if (i >= player.peer_count) return;
+    peer_t *peer = &player.peers[i];
+    bool was_waiting = peer->waiting;
+    peer->linked = linked; // at once; the product's own answer follows
+    peer->waiting = linked && !player.playing;
+    linked_at = lv_tick_get();
+    if (peer->waiting) core_play(true);
+    else if (linked || !was_waiting) core_link(peer->jid, linked);
+    ui_show_player(&player);
+}
+
+static bool stop_waiting(void)
+{
+    bool any = false;
+    for (int i = 0; i < player.peer_count; i++) {
+        peer_t *peer = &player.peers[i];
+        if (!peer->waiting) continue;
+        any = true;
+        peer->waiting = peer->linked = false;
+    }
+    return any;
+}
+
+static void link_timer(lv_timer_t *t)
+{
+    if (connected && player.playing) {
+        for (int i = 0; i < player.peer_count; i++) {
+            if (!player.peers[i].waiting) continue;
+            player.peers[i].waiting = false;
+            linked_at = lv_tick_get();
+            core_link(player.peers[i].jid, true);
+        }
+    } else if (lv_tick_elaps(linked_at) >= LINK_WAIT_MS && stop_waiting() && connected) {
+        ui_show_player(&player);
+        ui_toast("Play something first");
+    }
+}
+
 static void on_core_event(const char *json, size_t len)
 {
     lvgl_port_lock(0);
     if (player_apply_event(&player, json, len) && connected) ui_show_player(&player);
+    if (player.link_error[0]) {
+        // Linking from the B&O app can fail too, but that isn't for the remote to tell.
+        if (connected && lv_tick_elaps(linked_at) < 2 * LINK_WAIT_MS)
+            ui_toast(strcmp(player.link_error, "silent") ? "Couldn't link" : "Play something first");
+        player.link_error[0] = '\0';
+        core_find_peers(); // back to what is really linked
+    }
     lvgl_port_unlock();
 }
 
 static void on_command_failed(void)
 {
     lvgl_port_lock(0);
+    if (stop_waiting() || lv_tick_elaps(linked_at) < 2 * LINK_WAIT_MS) core_find_peers();
     if (connected) {
         ui_show_player(&player); // back to what the Core last told us
         ui_toast("That didn't work");
@@ -254,7 +314,8 @@ void app_main(void)
     board_init();
     lvgl_port_lock(0);
     ui_init(&(ui_actions_t){core_play, core_skip, core_volume, core_mute, core_preset,
-                              find_devices, choose_device, save_accent});
+                              find_devices, choose_device, save_accent,
+                              core_find_peers, link_peer, core_leave});
     load_accent();
     ui_show_status("Searching…", "");
     lvgl_port_unlock();
@@ -265,8 +326,9 @@ void app_main(void)
         lv_timer_create(light_timer, 50, NULL);
         lv_timer_create(lost_timer, 250, NULL);
         lv_timer_create(turn_timer, TURN_CHECK_MS, NULL);
+        lv_timer_create(link_timer, 100, NULL);
         lvgl_port_unlock();
-        core_start(&(core_callbacks_t){on_searching, on_connected, on_presets, on_core_event,
+        core_start(&(core_callbacks_t){on_searching, on_connected, on_presets, on_peers, on_core_event,
                                        on_command_failed, on_devices, on_switched});
     } else {
         char ssid[33], password[16];

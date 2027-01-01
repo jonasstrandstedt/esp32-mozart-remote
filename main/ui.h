@@ -13,6 +13,9 @@ typedef struct {
     void (*find_devices)(void); // answered with ui_show_devices
     void (*choose)(const device_t *device);
     void (*accent)(int index); // the user chose another accent color; to be saved
+    void (*find_peers)(void); // the list of products to link is open; answered with ui_show_player
+    void (*link)(int peer, bool linked); // an index in player_t.peers
+    void (*leave)(void);      // stop playing along with player_t.leader
 } ui_actions_t;
 
 void ui_init(const ui_actions_t *actions);

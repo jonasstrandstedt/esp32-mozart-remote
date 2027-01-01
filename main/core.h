@@ -10,6 +10,7 @@ typedef struct {
     void (*searching)(void);                          // no connection; looking for the device
     void (*connected)(void);
     void (*presets)(const char *json, size_t len);
+    void (*peers)(const char *peers, const char *listeners); // who can play along, and who does
     void (*event)(const char *json, size_t len);      // one notification
     void (*command_failed)(void);
     // The result of core_scan, or (current = "") several devices and none chosen yet.
@@ -26,6 +27,9 @@ void core_volume(int level);
 void core_mute(bool mute);
 void core_preset(int slot);
 void core_scan(void);
+void core_find_peers(void);                       // answered with the peers callback
+void core_link(const char *jid, bool linked);     // only works while music plays
+void core_leave(void);                            // stop playing along with another product
 
 // Switch to another device and remember it. Returns false if it is the current one.
 bool core_choose(const device_t *device);
