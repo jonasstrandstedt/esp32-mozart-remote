@@ -125,11 +125,11 @@ static bool listens(const cJSON *listeners, const char *jid)
     return false;
 }
 
-static bool is_waiting(const player_t *p, const char *jid)
+static const peer_t *find_peer(const player_t *p, const char *jid)
 {
     for (int i = 0; i < p->peer_count; i++)
-        if (!strcmp(p->peers[i].jid, jid)) return p->peers[i].waiting;
-    return false;
+        if (!strcmp(p->peers[i].jid, jid)) return &p->peers[i];
+    return NULL;
 }
 
 bool player_apply_peers(player_t *p, const char *peers_json, const char *listeners_json)
@@ -148,8 +148,11 @@ bool player_apply_peers(player_t *p, const char *peers_json, const char *listene
             memset(peer, 0, sizeof *peer);
             copy_text(peer->name, sizeof peer->name, name && name[0] ? name : jid);
             strcpy(peer->jid, jid);
-            peer->waiting = is_waiting(p, jid);
+            copy_text(peer->address, sizeof peer->address, get_string(item, "ipAddress"));
+            const peer_t *before = find_peer(p, jid);
+            peer->waiting = before && before->waiting;
             peer->linked = peer->waiting || listens(listeners, jid);
+            peer->volume = before && peer->linked ? before->volume : -1;
         }
         memcpy(p->peers, list, sizeof list);
         p->peer_count = count;

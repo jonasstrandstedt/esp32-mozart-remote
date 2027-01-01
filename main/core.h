@@ -11,6 +11,7 @@ typedef struct {
     void (*connected)(void);
     void (*presets)(const char *json, size_t len);
     void (*peers)(const char *peers, const char *listeners); // who can play along, and who does
+    void (*level)(const char *address, int level);    // the volume of another product
     void (*event)(const char *json, size_t len);      // one notification
     void (*command_failed)(void);
     // The result of core_scan, or (current = "") several devices and none chosen yet.
@@ -28,6 +29,9 @@ void core_mute(bool mute);
 void core_preset(int slot);
 void core_scan(void);
 void core_find_peers(void);                       // answered with the peers callback
+void core_read_level(const char *address);        // answered with the level callback
+// Change another product's volume by so many steps, counted from what it was at the start.
+void core_shift(const char *address, int steps, bool start, bool unmute);
 void core_link(const char *jid, bool linked);     // only works while music plays
 void core_leave(void);                            // stop playing along with another product
 

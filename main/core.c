@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cJSON.h"
 #include "esp_event.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
@@ -28,6 +29,7 @@
 #define PEERS_JSON_MAX 3072
 #define SCAN_ROUNDS 7
 #define VOLUME_RETRY_MS 200
+#define VOLUMES_MAX 9 // the chosen device and the products playing along
 
 static const char *TAG = "core";
 static core_callbacks_t cb;
@@ -42,11 +44,11 @@ static volatile bool online;
 static struct { int event, type, sock_errno, close_code; } loss; // why the connection ended
 
 typedef enum { CMD_PLAY, CMD_PAUSE, CMD_NEXT, CMD_PREV, CMD_VOLUME, CMD_MUTE, CMD_PRESET, CMD_SCAN,
-               CMD_PEERS, CMD_LINK, CMD_UNLINK, CMD_LEAVE } command_type_t;
+               CMD_PEERS, CMD_LEVEL, CMD_LINK, CMD_UNLINK, CMD_LEAVE } command_type_t;
 typedef struct {
     command_type_t type;
     int value;
-    char jid[72];
+    char to[72]; // another product: its Beolink or IP address
 } command_t;
 
 /* ---------- discovery ---------- */
@@ -118,34 +120,39 @@ static int scan(device_t list[DEVICES_MAX])
 
 /* ---------- HTTP ---------- */
 
-static esp_http_client_handle_t open_http(const char *path, esp_http_client_method_t method)
+static esp_http_client_handle_t open_http(const char *address, const char *path, esp_http_client_method_t method)
 {
     const esp_http_client_config_t cfg = {
-        .host = chosen.address, .path = path, .port = 80, .method = method, .timeout_ms = 4000,
+        .host = address, .path = path, .port = 80, .method = method, .timeout_ms = address == chosen.address ? 4000 : 1500,
         .transport_type = HTTP_TRANSPORT_OVER_TCP,
     };
     return esp_http_client_init(&cfg);
 }
 
-static bool send_json(esp_http_client_method_t method, const char *path, const char *body)
+static bool send_to(const char *address, esp_http_client_method_t method, const char *path, const char *body)
 {
-    if (!chosen.address[0]) return false;
-    esp_http_client_handle_t http = open_http(path, method);
+    if (!address[0]) return false;
+    esp_http_client_handle_t http = open_http(address, path, method);
     if (!http) return false;
     esp_http_client_set_header(http, "Content-Type", "application/json");
     esp_http_client_set_post_field(http, body, strlen(body));
     esp_err_t err = esp_http_client_perform(http);
     int status = esp_http_client_get_status_code(http);
     esp_http_client_cleanup(http);
-    ESP_LOGI(TAG, "%s %s -> %s, %d", path, body, esp_err_to_name(err), status);
+    ESP_LOGI(TAG, "%s %s %s -> %s, %d", address == chosen.address ? "" : address, path, body, esp_err_to_name(err), status);
     return err == ESP_OK && status >= 200 && status < 300;
 }
 
+static bool send_json(esp_http_client_method_t method, const char *path, const char *body)
+{
+    return send_to(chosen.address, method, path, body);
+}
+
 // Returns the length of the reply, or 0. The reply is zero-terminated.
-static int get(const char *path, char *buf, int size)
+static int get_from(const char *address, const char *path, char *buf, int size)
 {
     int len = 0;
-    esp_http_client_handle_t http = open_http(path, HTTP_METHOD_GET);
+    esp_http_client_handle_t http = open_http(address, path, HTTP_METHOD_GET);
     if (http && esp_http_client_open(http, 0) == ESP_OK) {
         esp_http_client_fetch_headers(http);
         len = esp_http_client_read_response(http, buf, size - 1);
@@ -155,6 +162,8 @@ static int get(const char *path, char *buf, int size)
     buf[len] = '\0';
     return len;
 }
+
+static int get(const char *path, char *buf, int size) { return get_from(chosen.address, path, buf, size); }
 
 static void load_presets(void)
 {
@@ -246,19 +255,97 @@ bool core_choose(const device_t *device)
     return true;
 }
 
+/* ---------- volume ---------- */
+
+// The latest volume wanted for each product. During a drag new ones come faster than they can be
+// sent, and only the newest matters.
+static struct volume {
+    char address[16]; // "" = the chosen device
+    int value;        // its level, or for another product the steps from `base`
+    int base, sent;
+    bool start, unmute, wanted;
+} volumes[VOLUMES_MAX];
+static SemaphoreHandle_t volume_lock;
+
+static int read_level(const char *address)
+{
+    char buf[256];
+    if (!get_from(address, "/api/v1/sound/volume", buf, sizeof buf)) return -1;
+    cJSON *root = cJSON_Parse(buf);
+    const cJSON *level = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "level"), "level");
+    int value = cJSON_IsNumber(level) ? level->valueint : -1;
+    cJSON_Delete(root);
+    return value;
+}
+
+static bool send_volume(struct volume *v)
+{
+    const char *address = v->address[0] ? v->address : chosen.address;
+    int level = v->value;
+    if (v->address[0]) {
+        if (v->start) { // it has buttons of its own, so ask
+            int now = read_level(address);
+            if (now < 0) return false;
+            v->base = v->sent = now;
+            v->start = false;
+        }
+        level += v->base;
+        level = level < 0 ? 0 : level > 100 ? 100 : level;
+        if (v->unmute && !send_to(address, HTTP_METHOD_PUT, "/api/v1/sound/volume/mute", "{\"muted\":false}")) return false;
+        if (level == v->sent) return true;
+    }
+    char body[32];
+    snprintf(body, sizeof body, "{\"level\":%d}", level);
+    if (!send_to(address, HTTP_METHOD_PUT, "/api/v1/sound/volume/level", body)) return false;
+    v->sent = level;
+    if (v->address[0]) cb.level(v->address, level);
+    return true;
+}
+
+static bool send_volumes(void)
+{
+    bool all_ok = true;
+    for (;;) {
+        xSemaphoreTake(volume_lock, portMAX_DELAY);
+        int i = 0;
+        while (i < VOLUMES_MAX && !volumes[i].wanted) i++;
+        struct volume v = {0};
+        if (i < VOLUMES_MAX) {
+            v = volumes[i];
+            volumes[i].wanted = volumes[i].start = volumes[i].unmute = false;
+        }
+        xSemaphoreGive(volume_lock);
+        if (i == VOLUMES_MAX) return all_ok;
+
+        bool ok = send_volume(&v);
+        if (!ok) { // harmless to repeat, unless there is a newer one
+            vTaskDelay(pdMS_TO_TICKS(VOLUME_RETRY_MS));
+            if (!volumes[i].wanted) all_ok &= ok = send_volume(&v);
+        }
+        xSemaphoreTake(volume_lock, portMAX_DELAY);
+        if (!strcmp(volumes[i].address, v.address)) {
+            volumes[i].base = v.base;
+            volumes[i].sent = v.sent;
+            if (!ok) {
+                volumes[i].start |= v.start;
+                volumes[i].unmute |= v.unmute;
+            }
+        }
+        xSemaphoreGive(volume_lock);
+    }
+}
+
 /* ---------- commands ---------- */
 
 static bool run(command_t c)
 {
-    char path[112], body[32];
+    char path[112];
     switch (c.type) {
     case CMD_PLAY: return send_json(HTTP_METHOD_POST, "/api/v1/playback/command/play", "{}");
     case CMD_PAUSE: return send_json(HTTP_METHOD_POST, "/api/v1/playback/command/pause", "{}");
     case CMD_NEXT: return send_json(HTTP_METHOD_POST, "/api/v1/playback/command/skip", "{}");
     case CMD_PREV: return send_json(HTTP_METHOD_POST, "/api/v1/playback/command/prev", "{}");
-    case CMD_VOLUME:
-        snprintf(body, sizeof body, "{\"level\":%d}", c.value);
-        return send_json(HTTP_METHOD_PUT, "/api/v1/sound/volume/level", body);
+    case CMD_VOLUME: return send_volumes();
     case CMD_MUTE:
         return send_json(HTTP_METHOD_PUT, "/api/v1/sound/volume/mute",
                          c.value ? "{\"muted\":true}" : "{\"muted\":false}");
@@ -274,9 +361,14 @@ static bool run(command_t c)
     case CMD_PEERS:
         load_peers();
         return true;
+    case CMD_LEVEL: {
+        int level = read_level(c.to);
+        if (level >= 0) cb.level(c.to, level);
+        return true;
+    }
     case CMD_LINK: // whether it worked arrives as an event
     case CMD_UNLINK:
-        snprintf(path, sizeof path, "/api/v1/beolink/%s/%s", c.type == CMD_LINK ? "expand" : "unexpand", c.jid);
+        snprintf(path, sizeof path, "/api/v1/beolink/%s/%s", c.type == CMD_LINK ? "expand" : "unexpand", c.to);
         return send_json(HTTP_METHOD_POST, path, "{}");
     case CMD_LEAVE: return send_json(HTTP_METHOD_POST, "/api/v1/beolink/leave", "{}");
     }
@@ -285,39 +377,61 @@ static bool run(command_t c)
 
 static void command_task(void *arg)
 {
-    command_t c, next;
+    command_t c;
     for (;;) {
         xQueueReceive(commands, &c, portMAX_DELAY);
-        // During a volume drag only the newest level matters.
-        while (c.type == CMD_VOLUME && xQueuePeek(commands, &next, 0) && next.type == CMD_VOLUME)
-            xQueueReceive(commands, &c, 0);
-        if (run(c)) continue;
-        if (c.type == CMD_VOLUME) { // harmless to repeat; a newer level replaces it anyway
-            vTaskDelay(pdMS_TO_TICKS(VOLUME_RETRY_MS));
-            if (xQueuePeek(commands, &next, 0) && next.type == CMD_VOLUME) continue;
-            if (run(c)) continue;
-        }
-        cb.command_failed();
+        if (!run(c)) cb.command_failed();
     }
 }
 
-static void enqueue_for(command_type_t type, int value, const char *jid)
+static bool enqueue_to(command_type_t type, int value, const char *to)
 {
     command_t c = {.type = type, .value = value};
-    strlcpy(c.jid, jid, sizeof c.jid);
-    if (!xQueueSend(commands, &c, 0)) ESP_LOGW(TAG, "command dropped");
+    strlcpy(c.to, to, sizeof c.to);
+    bool ok = xQueueSend(commands, &c, 0);
+    if (!ok) ESP_LOGW(TAG, "command dropped");
+    return ok;
 }
 
-static void enqueue(command_type_t type, int value) { enqueue_for(type, value, ""); }
+static bool enqueue(command_type_t type, int value) { return enqueue_to(type, value, ""); }
+
+static void want_volume(const char *address, int value, bool start, bool unmute)
+{
+    xSemaphoreTake(volume_lock, portMAX_DELAY);
+    struct volume *v = NULL;
+    bool queued = false; // then send_volumes is still to come, or not done yet
+    for (int i = 0; i < VOLUMES_MAX; i++) {
+        queued |= volumes[i].wanted;
+        if (!v && !strcmp(volumes[i].address, address)) v = &volumes[i];
+    }
+    for (int i = 1; i < VOLUMES_MAX && !v; i++) { // the first is the chosen device's
+        if (volumes[i].wanted) continue;
+        v = &volumes[i];
+        *v = (struct volume){.start = true};
+        strlcpy(v->address, address, sizeof v->address);
+    }
+    if (v) {
+        v->value = value;
+        v->start |= start;
+        v->unmute |= unmute;
+        v->wanted = queued || enqueue(CMD_VOLUME, 0);
+    }
+    xSemaphoreGive(volume_lock);
+}
 
 void core_play(bool play) { enqueue(play ? CMD_PLAY : CMD_PAUSE, 0); }
 void core_skip(bool forward) { enqueue(forward ? CMD_NEXT : CMD_PREV, 0); }
-void core_volume(int level) { enqueue(CMD_VOLUME, level); }
+void core_volume(int level) { want_volume("", level, false, false); }
+void core_shift(const char *address, int steps, bool start, bool unmute)
+{
+    if (address[0]) want_volume(address, steps, start, unmute);
+}
 void core_mute(bool mute) { enqueue(CMD_MUTE, mute); }
 void core_preset(int slot) { enqueue(CMD_PRESET, slot); }
 void core_scan(void) { enqueue(CMD_SCAN, 0); }
 void core_find_peers(void) { enqueue(CMD_PEERS, 0); }
-void core_link(const char *jid, bool linked) { enqueue_for(linked ? CMD_LINK : CMD_UNLINK, 0, jid); }
+void core_link(const char *jid, bool linked) { enqueue_to(linked ? CMD_LINK : CMD_UNLINK, 0, jid); }
+void core_read_level(const char *address) { enqueue_to(CMD_LEVEL, 0, address); }
 void core_leave(void) { enqueue(CMD_LEAVE, 0); }
 
 /* ---------- notifications ---------- */
@@ -433,6 +547,7 @@ void core_start(const core_callbacks_t *callbacks)
     events = xEventGroupCreate();
     commands = xQueueCreate(16, sizeof(command_t));
     scanning = xSemaphoreCreateMutex();
+    volume_lock = xSemaphoreCreateMutex();
     load_choice();
     ESP_ERROR_CHECK(mdns_init());
     xTaskCreate(core_task, "core", 6144, NULL, 4, NULL);

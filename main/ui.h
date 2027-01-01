@@ -4,6 +4,8 @@
 #include "device.h"
 #include "player.h"
 
+#define UI_ALL_LINKED -1
+
 typedef struct {
     void (*play)(bool play);
     void (*skip)(bool forward);
@@ -13,9 +15,11 @@ typedef struct {
     void (*find_devices)(void); // answered with ui_show_devices
     void (*choose)(const device_t *device);
     void (*accent)(int index); // the user chose another accent color; to be saved
-    void (*find_peers)(void); // the list of products to link is open; answered with ui_show_player
+    void (*find_peers)(void); // wanted now and then while linking; answered with ui_show_player
     void (*link)(int peer, bool linked); // an index in player_t.peers
     void (*leave)(void);      // stop playing along with player_t.leader
+    // Change the volume of one linked product, or of all, by so many steps since the drag started.
+    void (*shift)(int peer, int steps, bool start);
 } ui_actions_t;
 
 void ui_init(const ui_actions_t *actions);

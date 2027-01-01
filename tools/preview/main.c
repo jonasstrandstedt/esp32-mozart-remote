@@ -73,7 +73,13 @@ static void a_preset(int v) { note("preset", v); }
 static void a_find(void) { note("find", 1); }
 static void a_choose(const device_t *d) { note("choose", d->host[0]); }
 static void a_accent(int i) { note("accent", i); }
-static void a_find_peers(void) { note("peers", 1); }
+static int peers_asked;
+static void a_find_peers(void) { peers_asked++; }
+static void a_shift(int peer, int steps, bool start)
+{
+    size_t n = strlen(log_text);
+    snprintf(log_text + n, sizeof log_text - n, "shift%d=%d%s ", peer, steps, start ? "!" : "");
+}
 static void a_link(int i, bool v) { note(v ? "link" : "unlink", i); }
 static void a_leave(void) { note("leave", 1); }
 static void expect(const char *step, const char *want)
@@ -154,7 +160,7 @@ int main(int argc, char **argv)
     lv_timer_set_period(lv_indev_get_read_timer(in), 15); // as in main/board.c
 
     ui_init(&(ui_actions_t){a_play, a_skip, a_volume, a_mute, a_preset, a_find, a_choose, a_accent,
-                              a_find_peers, a_link, a_leave});
+                              a_find_peers, a_link, a_leave, a_shift});
     ui_show_setup("esp32-mozart-remote", "k7wm3xpa");
     save(out, "1-setup");
     ui_show_status("Searching…", "");
@@ -309,31 +315,76 @@ int main(int argc, char **argv)
         expect("hold on the song", "find=1 ");
         move(play_x, play_y, play_x, play_y, 900);
         lift(100);
-        expect("hold on play", "peers=1 ");
+        expect("hold on play", "");
         snprintf(name, sizeof name, "D-no-peers-%s", kind);
         save(out, name);
-        const char *const two = "[{\"friendlyName\":\"Beosound A5\",\"jid\":\"1.2.3@x\"},"
+        const char *const two = "[{\"friendlyName\":\"Beosound A5\",\"jid\":\"1.2.3@x\",\"ipAddress\":\"1.2.3.4\"},"
                                 "{\"friendlyName\":\"Living room\",\"jid\":\"1.2.4@x\"}]";
         if (!player_apply_peers(&p, two, "[]") || p.peer_count != 2) { puts("FAIL peers"); return 1; }
-        ui_show_player(&p); // the open list fills in
-        run(50);
-        int row1 = landscape ? 65 : 138; // title 18, rows 50, done 36, gaps 6: centred
-        drag(w / 2, row1, w / 2, row1);
+        ui_show_player(&p); // the open page fills in
+        int before = peers_asked;
+        run(4100);
+        printf("%s looks for changes while open\n", peers_asked == before + 2 ? "ok  " : "FAIL");
+        if (peers_asked != before + 2) return 1;
+        snprintf(name, sizeof name, "D-unlinked-%s", kind);
+        save(out, name);
+        int link_x = 69, link_y = landscape ? 88 : 115, done_x = landscape ? 233 : 69, done_y = landscape ? 88 : 250;
+        if (landscape) drag(100, 88, 180, 88);
+        else drag(69, 200, 69, 120);
+        expect("no volume unless linked", "");
+        drag(link_x, link_y, link_x, link_y);
         expect("link first product", "link=0 ");
         player_apply_peers(&p, two, "[{\"jid\":\"1.2.3@x\"}]");
+        p.peers[0].volume = 28;
         ui_show_player(&p);
         snprintf(name, sizeof name, "D-linked-%s", kind);
         save(out, name);
-        drag(w / 2, row1, w / 2, row1);
+        if (landscape) drag(100, 88, 180, 88);
+        else drag(69, 200, 69, 120);
+        expect("its own volume", "shift0=1! shift0=6 ");
+        snprintf(name, sizeof name, "D-volume-%s", kind);
+        save(out, name);
+        p.peers[0].volume = 34;
+        ui_show_player(&p);
+        run(1500);
+        drag(link_x, link_y, link_x, link_y);
         expect("unlink it", "unlink=0 ");
-        drag(w / 2, row1 + 56, w / 2, row1 + 56);
+        swipe(150, 80, 20, 80, 200);
+        lift(600);
+        expect("swipe to second product", "");
+        snprintf(name, sizeof name, "D-second-%s", kind);
+        save(out, name);
+        drag(link_x, link_y, link_x, link_y);
         expect("link second product", "link=1 ");
-        drag(w / 2, row1 + 105, w / 2, row1 + 105);
+        swipe(150, 80, 20, 80, 200);
+        lift(600);
+        drag(link_x, link_y, link_x, link_y);
+        expect("no third product", "link=1 ");
+        swipe(20, 80, 150, 80, 200);
+        lift(600);
+        drag(link_x, link_y, link_x, link_y);
+        expect("back to the first", "unlink=0 ");
+        drag(done_x, done_y, done_x, done_y);
         expect("done", "");
         snprintf(name, sizeof name, "D-player-linked-%s", kind);
         save(out, name);
         drag(play_x, play_y, play_x, play_y);
-        expect("play after the list", "play=1 ");
+        expect("play after linking", "play=1 ");
+        ui_show_player(&p);
+        if (landscape) drag(20, 60, 100, 60);
+        else drag(text_x, 130, text_x, 50);
+        expect("volume of all", "shift-1=1! vol=41 shift-1=6 vol=46 ");
+        p.volume = 2;
+        run(1500);
+        ui_show_player(&p);
+        if (landscape) drag(140, 60, 40, 60);
+        else drag(text_x, 40, text_x, 140);
+        bool beyond = strstr(log_text, "vol=0 ") && strstr(log_text, "shift-1=-8 ") && !strstr(strstr(log_text, "vol=0 ") + 1, "vol=");
+        printf("%s the others go on when one is at 0  %s\n", beyond ? "ok  " : "FAIL", log_text);
+        if (!beyond) return 1;
+        log_text[0] = 0;
+        p.volume = 40;
+        run(1500);
         ui_show_player(&p);
         const char *const following = "{\"eventType\":\"WebSocketEventPlaybackMetadata\",\"eventData\":{"
             "\"title\":\"Song\",\"artistName\":\"Artist\",\"remoteLeader\":{\"friendlyName\":\"Beoconnect Core\"}}}";
@@ -342,12 +393,15 @@ int main(int argc, char **argv)
         ui_show_player(&p);
         snprintf(name, sizeof name, "D-player-following-%s", kind);
         save(out, name);
+        if (landscape) drag(20, 60, 100, 60);
+        else drag(text_x, 130, text_x, 50);
+        expect("following: only its own volume", "vol=41 vol=46 ");
+        run(1500);
         move(play_x, play_y, play_x, play_y, 900);
         lift(100);
-        expect("hold on play, following", "peers=1 ");
         snprintf(name, sizeof name, "D-following-%s", kind);
         save(out, name);
-        drag(w / 2, landscape ? 87 : 161, w / 2, landscape ? 87 : 161);
+        drag(link_x, link_y, link_x, link_y);
         expect("unlink from leader", "leave=1 ");
         p = alone;
         p.peer_count = 0;

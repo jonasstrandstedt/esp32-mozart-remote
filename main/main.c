@@ -118,8 +118,35 @@ static void on_presets(const char *json, size_t len)
 static void on_peers(const char *peers, const char *listeners)
 {
     lvgl_port_lock(0);
-    if (player_apply_peers(&player, peers, listeners) && connected) ui_show_player(&player);
+    if (player_apply_peers(&player, peers, listeners) && connected) {
+        ui_show_player(&player);
+        for (int i = 0; i < player.peer_count; i++)
+            if (player.peers[i].linked && !player.peers[i].waiting) core_read_level(player.peers[i].address);
+    }
     lvgl_port_unlock();
+}
+
+static void on_level(const char *address, int level)
+{
+    lvgl_port_lock(0);
+    for (int i = 0; i < player.peer_count; i++)
+        if (player.peers[i].linked && !strcmp(player.peers[i].address, address)) player.peers[i].volume = level;
+    if (connected) ui_show_player(&player);
+    lvgl_port_unlock();
+}
+
+// The next two also come from the UI.
+static void find_peers(void)
+{
+    if (connected) core_find_peers();
+}
+
+static void shift_volume(int peer, int steps, bool start)
+{
+    for (int i = 0; i < player.peer_count; i++) {
+        if (!player.peers[i].linked || (peer != UI_ALL_LINKED && peer != i)) continue;
+        core_shift(player.peers[i].address, steps, start, start && peer == i); // a muted one stays so unless meant
+    }
 }
 
 // The next one comes from the UI, which already holds the lock. Only playing music can be shared, so
@@ -315,7 +342,7 @@ void app_main(void)
     lvgl_port_lock(0);
     ui_init(&(ui_actions_t){core_play, core_skip, core_volume, core_mute, core_preset,
                               find_devices, choose_device, save_accent,
-                              core_find_peers, link_peer, core_leave});
+                              find_peers, link_peer, core_leave, shift_volume});
     load_accent();
     ui_show_status("Searching…", "");
     lvgl_port_unlock();
@@ -328,7 +355,7 @@ void app_main(void)
         lv_timer_create(turn_timer, TURN_CHECK_MS, NULL);
         lv_timer_create(link_timer, 100, NULL);
         lvgl_port_unlock();
-        core_start(&(core_callbacks_t){on_searching, on_connected, on_presets, on_peers, on_core_event,
+        core_start(&(core_callbacks_t){on_searching, on_connected, on_presets, on_peers, on_level, on_core_event,
                                        on_command_failed, on_devices, on_switched});
     } else {
         char ssid[33], password[16];

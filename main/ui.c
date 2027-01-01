@@ -34,6 +34,7 @@ static const uint32_t ACCENTS[] = {0xFFA53D, 0xFF7A66, 0xFF86BC, 0xB9A0FF, 0x62B
 #define VOLUME_POPUP_MS 700        // the big number stays this long after a drag
 #define TOAST_MS 2500
 #define HOLD_MS 700 // on the song: choose a device; on play: choose where else to play
+#define PEERS_MS 2000 // between looks for changes while linking
 
 #define INVITE_BARS 7
 #define INVITE_PITCH 16
@@ -72,16 +73,23 @@ static lv_obj_t *status_label, *hint_label; // in the overlay, or NULL
 static lv_obj_t *invite;                    // shown now and then while asleep, or NULL
 static lv_obj_t *saver, *saver_row, *saver_title, *saver_artist; // the song in large letters, or NULL
 static bool dark;                           // asleep with nothing playing
-static lv_obj_t *picker;                    // the list of devices or of products to link, or NULL
-static bool picking_links;                  // it is the latter
+static lv_obj_t *picker;                    // the list of devices or NULL
 static device_t devices[DEVICES_MAX];
-enum { PICKER_AGAIN = -1, PICKER_DONE = -2, PICKER_LEAVE = -3 };
+#define PICKER_AGAIN -1
+// Linking: one product at a time, on top of everything else. All NULL while closed.
+static lv_obj_t *links, *links_content, *link_name, *link_button, *done_button;
+static lv_obj_t *link_bar, *link_minus, *link_plus, *link_dots[PEERS_MAX];
+static char link_jid[sizeof shown.peers->jid]; // the product in view
+static uint32_t peers_asked;
 static lv_timer_t *toast_timer;
 
 static struct {
     bool pressed, holding;
     lv_point_t start;
+    int peer;                    // whose volume: an index, or -1 = the product the remote controls
     int start_level, level, sent;
+    int steps, sent_steps;       // since the start, also beyond 0 and 100
+    bool shifted;                // other products have been told that it started
     uint32_t last_send, released;
 } vol;
 
@@ -214,7 +222,7 @@ static void on_play(lv_event_t *e)
     act.play(play);
 }
 
-static void show_links(void);
+static void open_links(void);
 
 static void on_hold_play(lv_event_t *e)
 {
@@ -222,8 +230,7 @@ static void on_hold_play(lv_event_t *e)
     if (!was_tap()) return;
     moved = true; // so that lifting the finger doesn't press the button
     vol.pressed = false;
-    show_links();
-    act.find_peers(); // there may be news
+    open_links();
 }
 
 static void on_skip(lv_event_t *e)
@@ -238,13 +245,28 @@ static void on_preset(lv_event_t *e)
     act.preset((int)(intptr_t)lv_event_get_user_data(e));
 }
 
-static void show_volume(int level)
+static void show_volume(int peer, int level)
 {
     char buf[8];
     snprintf(buf, sizeof buf, "%d", level);
     set_text(popup_label, buf);
     lv_bar_set_value(popup_bar, level, LV_ANIM_OFF);
-    lv_bar_set_value(level_bar, level, LV_ANIM_OFF);
+    lv_bar_set_value(peer < 0 ? level_bar : link_bar, level, LV_ANIM_OFF);
+}
+
+// The product that is in view while linking, or -1.
+static int peer_in_view(void)
+{
+    for (int i = 0; i < shown.peer_count; i++)
+        if (!shown.leader[0] && !strcmp(shown.peers[i].jid, link_jid)) return i;
+    return -1;
+}
+
+static bool any_linked(void)
+{
+    for (int i = 0; i < shown.peer_count; i++)
+        if (shown.peers[i].linked) return true;
+    return false;
 }
 
 static void show_muted(bool muted)
@@ -255,7 +277,14 @@ static void show_muted(bool muted)
 
 static void send_volume(void)
 {
-    if (vol.level == vol.sent) return;
+    // The products that play along move as many steps, which keeps the balance between them.
+    if (vol.steps != vol.sent_steps && (vol.peer >= 0 || (any_linked() && !shown.leader[0]))) {
+        vol.last_send = lv_tick_get();
+        vol.sent_steps = vol.steps;
+        act.shift(vol.peer >= 0 ? vol.peer : UI_ALL_LINKED, vol.steps, !vol.shifted);
+        vol.shifted = true;
+    }
+    if (vol.peer >= 0 || vol.level == vol.sent) return;
     vol.sent = vol.level;
     vol.last_send = lv_tick_get();
     if (shown.muted) act.mute(false);
@@ -288,8 +317,11 @@ static void go_to_page(int new_page, lv_anim_enable_t animate)
 // The volume follows the screen's long side, which gives it the most room, and the pages turn along
 // the short one: in portrait up/down and sideways, in landscape the other way around.
 // The volume moves relative to the finger, so no touch ever jumps to a loud level.
+static void turn_links(int by);
+
 static void on_touch(lv_event_t *e)
 {
+    const bool linking = lv_event_get_current_target(e) == links;
     lv_point_t point;
     lv_indev_t *indev = lv_indev_active();
     if (!indev) return;
@@ -303,7 +335,10 @@ static void on_touch(lv_event_t *e)
         if (lv_tick_elaps(last_contact) >= RESUME_MS) gesture = GESTURE_NONE;
         moved = false;
         vol.start = point;
-        vol.start_level = vol.level = vol.sent = lv_bar_get_value(popup_bar);
+        vol.peer = linking ? peer_in_view() : -1;
+        vol.start_level = vol.level = vol.sent = lv_bar_get_value(linking ? link_bar : level_bar);
+        vol.steps = vol.sent_steps = 0;
+        vol.shifted = false;
         break;
     case LV_EVENT_PRESSING: {
         if (!vol.pressed) break;
@@ -314,23 +349,28 @@ static void on_touch(lv_event_t *e)
         if (gesture == GESTURE_NONE) {
             if (LV_ABS(back) >= SWIPE_START && LV_ABS(back) > LV_ABS(louder)) {
                 gesture = GESTURE_SWIPE;
-                go_to_page(LV_CLAMP(0, page + (back > 0 ? -1 : 1), PAGE_COUNT - 1), LV_ANIM_ON);
+                if (linking) turn_links(back > 0 ? -1 : 1);
+                else go_to_page(LV_CLAMP(0, page + (back > 0 ? -1 : 1), PAGE_COUNT - 1), LV_ANIM_ON);
+            } else if (linking && (vol.peer < 0 || shown.peers[vol.peer].volume < 0)) {
+                break; // only a linked product's volume
             } else if (LV_ABS(louder) >= DRAG_START && LV_ABS(louder) > 2 * LV_ABS(back)) {
                 gesture = GESTURE_VOLUME;
                 vol.start = point; // start from here, so the volume doesn't jump
                 louder = 0;
+                lv_obj_move_foreground(volume_popup);
                 lv_obj_remove_flag(volume_popup, LV_OBJ_FLAG_HIDDEN);
             }
         }
         if (gesture != GESTURE_NONE) last_contact = lv_tick_get();
         if (gesture != GESTURE_VOLUME) break;
-        vol.level = LV_CLAMP(0, vol.start_level + louder / VOLUME_PIXELS_PER_STEP, 100);
-        show_volume(vol.level);
+        vol.steps = louder / VOLUME_PIXELS_PER_STEP;
+        vol.level = LV_CLAMP(0, vol.start_level + vol.steps, 100);
+        show_volume(vol.peer, vol.level);
         if (lv_tick_elaps(vol.last_send) >= VOLUME_SEND_MS) send_volume();
         break;
     }
     case LV_EVENT_LONG_PRESSED: // next to the buttons, on the song
-        if (gesture || moved || lv_event_get_target(e) != lv_event_get_current_target(e)) break;
+        if (linking || gesture || moved || lv_event_get_target(e) != lv_event_get_current_target(e)) break;
         vol.pressed = false;
         act.find_devices();
         break;
@@ -350,14 +390,21 @@ static void on_touch(lv_event_t *e)
     }
 }
 
+static void update_links(void);
+
 static void on_tick(lv_timer_t *t)
 {
     (void)t;
+    if (links && lv_tick_elaps(peers_asked) >= PEERS_MS) {
+        peers_asked = lv_tick_get();
+        act.find_peers();
+    }
     if (vol.pressed) return;
     if (lv_tick_elaps(vol.released) >= VOLUME_POPUP_MS) lv_obj_add_flag(volume_popup, LV_OBJ_FLAG_HIDDEN);
     if (vol.holding && lv_tick_elaps(vol.released) >= VOLUME_HOLD_MS) {
         vol.holding = false;
-        show_volume(shown.volume);
+        show_volume(-1, shown.volume);
+        update_links();
     }
 }
 
@@ -432,18 +479,38 @@ static void build_player(lv_obj_t *parent)
     lv_obj_add_event_cb(parent, on_touch, LV_EVENT_ALL, NULL);
 }
 
+// Only to look at; the finger can drag anywhere.
+static void build_level(lv_obj_t *parent, lv_obj_t **bar, lv_obj_t **minus, lv_obj_t **plus)
+{
+    *bar = new_bar(parent);
+    lv_obj_set_style_bg_color(*bar, GREY, LV_PART_INDICATOR | LV_STATE_DISABLED);
+    *minus = text(parent, &lv_font_montserrat_20, GREY);
+    lv_label_set_text(*minus, LV_SYMBOL_MINUS);
+    *plus = text(parent, &lv_font_montserrat_20, GREY);
+    lv_label_set_text(*plus, LV_SYMBOL_PLUS);
+}
+
+// It lies the way the finger drags.
+static void place_level(lv_obj_t *bar, lv_obj_t *minus, lv_obj_t *plus)
+{
+    if (landscape) {
+        place(minus, 8, 143, 24, 22);
+        place(bar, 38, 149, 238, 10);
+        place(plus, 282, 143, 24, 22);
+    } else {
+        place(plus, 138, 40, 26, 22);
+        place(bar, 146, 68, 10, 208);
+        place(minus, 138, 282, 26, 22);
+    }
+}
+
 static void build_controls(lv_obj_t *parent)
 {
     song_label = scrolling_text(parent, &font_text_18, WHITE);
     prev_button = icon_button(parent, WHITE, LV_SYMBOL_PREV, on_skip, NULL);
     play_buttons[1] = tint_button(icon_button(parent, WHITE, LV_SYMBOL_PLAY, on_play, NULL));
     next_buttons[1] = icon_button(parent, WHITE, LV_SYMBOL_NEXT, on_skip, (void *)1);
-    level_bar = new_bar(parent);
-    lv_obj_set_style_bg_color(level_bar, GREY, LV_PART_INDICATOR | LV_STATE_DISABLED);
-    level_minus = text(parent, &lv_font_montserrat_20, GREY);
-    lv_label_set_text(level_minus, LV_SYMBOL_MINUS);
-    level_plus = text(parent, &lv_font_montserrat_20, GREY);
-    lv_label_set_text(level_plus, LV_SYMBOL_PLUS);
+    build_level(parent, &level_bar, &level_minus, &level_plus);
     lv_obj_add_event_cb(play_buttons[1], on_hold_play, LV_EVENT_LONG_PRESSED, NULL);
     lv_obj_add_event_cb(parent, on_touch, LV_EVENT_ALL, NULL);
 }
@@ -505,19 +572,14 @@ static void layout(void)
         place(prev_button, 8, 40, 91, 96);
         place(play_buttons[1], 105, 40, 104, 96);
         place(next_buttons[1], 215, 40, 91, 96);
-        place(level_minus, 8, 143, 24, 22); // the volume lies the way the finger drags
-        place(level_bar, 38, 149, 238, 10);
-        place(level_plus, 282, 143, 24, 22);
     } else {
         place(play_buttons[0], 8, 150, 156, 88);
         place(next_buttons[0], 8, 244, 156, 60);
         place(prev_button, 8, 40, 122, 78);
         place(play_buttons[1], 8, 124, 122, 96);
         place(next_buttons[1], 8, 226, 122, 78);
-        place(level_plus, 138, 40, 26, 22);
-        place(level_bar, 146, 68, 10, 208);
-        place(level_minus, 138, 282, 26, 22);
     }
+    place_level(level_bar, level_minus, level_plus);
 
     for (int i = 0; i < PRESET_COUNT; i++) {
         if (landscape) place(preset_buttons[i], 8 + (i % 2) * 152, 8 + (i / 2) * 81, 146, 75);
@@ -534,11 +596,14 @@ static void layout(void)
     scroll_to_page(LV_ANIM_OFF);
 }
 
+static void layout_links(void);
+
 void ui_set_landscape(bool on)
 {
     if (landscape == on) return;
     landscape = on;
     layout();
+    layout_links();
     update_saver(true);
 }
 
@@ -564,7 +629,7 @@ void ui_init(const ui_actions_t *actions)
     build_presets(presets_page);
 
     for (int i = 0; i < PAGE_COUNT; i++) dots[i] = dot(screen, WHITE);
-    build_volume_popup(screen);
+    build_volume_popup(lv_layer_top());
     show_page(page);
     layout();
 
@@ -593,21 +658,14 @@ static void show_source(void)
     set_text(source_label, buf);
 }
 
-static bool links_differ(const player_t *p)
-{
-    return p->peer_count != shown.peer_count || strcmp(p->leader, shown.leader) ||
-           memcmp(p->peers, shown.peers, sizeof shown.peers);
-}
-
 void ui_show_player(const player_t *p)
 {
     if (overlay) {
         lv_obj_delete(overlay);
         overlay = status_label = NULL;
     }
-    bool new_links = links_differ(p);
     shown = *p;
-    if (new_links && picker && picking_links) show_links();
+    update_links();
     if (presets_offered && p->playing) go_to_page(PAGE_PLAYER, LV_ANIM_ON);
 
     show_source();
@@ -628,7 +686,7 @@ void ui_show_player(const player_t *p)
         lv_obj_add_flag(progress_bar, LV_OBJ_FLAG_HIDDEN);
     }
 
-    if (!vol.pressed && !vol.holding) show_volume(p->volume);
+    if (!vol.pressed && !vol.holding) show_volume(-1, p->volume);
 
     for (int i = 0; i < PRESET_COUNT; i++) {
         set_text(preset_labels[i], p->presets[i]);
@@ -698,7 +756,7 @@ void ui_show_status(const char *value, const char *hint)
     else lv_obj_add_flag(hint_label, LV_OBJ_FLAG_HIDDEN);
 }
 
-/* ---------- choosing a device, or products to link ---------- */
+/* ---------- choosing a device ---------- */
 
 static void close_picker(void)
 {
@@ -709,7 +767,6 @@ static void close_picker(void)
 static void new_picker(void)
 {
     close_picker();
-    picking_links = false;
     picker = plain(lv_layer_top(), 0, 0, LV_PCT(100), LV_PCT(100));
     lv_obj_add_flag(picker, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(picker, LV_DIR_VER);
@@ -727,13 +784,7 @@ static void on_picker_button(lv_event_t *e)
         act.find_devices();
         return;
     }
-    if (picking_links && i >= 0) { // the list stays, to show the result
-        act.link(i, !shown.peers[i].linked);
-        return;
-    }
     close_picker();
-    if (i == PICKER_LEAVE) act.leave();
-    if (i < 0) return;
     act.choose(&devices[i]); // choosing the current one just closes the list
 }
 
@@ -746,46 +797,6 @@ static lv_obj_t *picker_button(const char *value, int height, int action)
     lv_obj_set_style_max_height(label, 2 * lv_font_get_line_height(&font_text_18), 0);
     lv_obj_center(label);
     return btn;
-}
-
-static void quiet_picker_button(const char *value, int action)
-{
-    lv_obj_t *btn = picker_button(value, 36, action);
-    lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), GREY, 0);
-}
-
-// Centred if it fits, from the top if it has to scroll.
-static void settle_picker(void)
-{
-    lv_obj_update_layout(picker);
-    if (lv_obj_get_scroll_bottom(picker) > 0 || lv_obj_get_scroll_top(picker) > 0)
-        lv_obj_set_flex_align(picker, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-}
-
-// The other products, the linked ones in the accent color. Made anew whenever something changes.
-static void show_links(void)
-{
-    int scrolled = picker && picking_links ? lv_obj_get_scroll_y(picker) : 0;
-    new_picker();
-    picking_links = true;
-    if (shown.leader[0]) {
-        char buf[sizeof shown.leader + 16];
-        snprintf(buf, sizeof buf, "Playing from\n%s", shown.leader);
-        wrapped(picker, &font_text_18, WHITE, buf);
-        picker_button("Unlink", 50, PICKER_LEAVE);
-    } else {
-        wrapped(picker, &font_text_14, GREY, shown.peer_count ? "Play also on" : "No other products found");
-        for (int i = 0; i < shown.peer_count; i++) {
-            lv_obj_t *btn = picker_button(shown.peers[i].name, 50, i);
-            if (!shown.peers[i].linked) continue;
-            tint_button(btn);
-            lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), lv_color_black(), 0);
-        }
-    }
-    quiet_picker_button("Done", PICKER_DONE);
-    settle_picker();
-    lv_obj_scroll_to_y(picker, scrolled, LV_ANIM_OFF);
 }
 
 static void mark_accent(lv_obj_t *row)
@@ -831,7 +842,7 @@ void ui_show_device_search(void)
 
 void ui_show_devices(const device_t *list, int count, const char *current)
 {
-    if ((!picker || picking_links) && current[0]) return;
+    if (!picker && current[0]) return;
     new_picker();
     memcpy(devices, list, count * sizeof *list);
     for (int i = 0; i < count; i++) {
@@ -843,9 +854,163 @@ void ui_show_devices(const device_t *list, int count, const char *current)
     if (current[0]) {
         add_accents();
     } else { // the first choice; later the current device closes the list
-        quiet_picker_button("Search again", PICKER_AGAIN);
+        lv_obj_t *btn = picker_button("Search again", 36, PICKER_AGAIN);
+        lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), GREY, 0);
     }
-    settle_picker();
+    // Centred if it fits, from the top if it has to scroll.
+    lv_obj_update_layout(picker);
+    if (lv_obj_get_scroll_bottom(picker) > 0 || lv_obj_get_scroll_top(picker) > 0)
+        lv_obj_set_flex_align(picker, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+}
+
+/* ---------- linking ---------- */
+
+static void close_links(void)
+{
+    if (links) lv_obj_delete_async(links); // may be called by one of its own buttons
+    links = NULL;
+}
+
+static void on_done(lv_event_t *e)
+{
+    (void)e;
+    if (was_tap()) close_links();
+}
+
+static void on_link(lv_event_t *e)
+{
+    (void)e;
+    if (!was_tap()) return;
+    int i = peer_in_view();
+    if (shown.leader[0]) {
+        close_links();
+        act.leave();
+    } else if (i >= 0) {
+        act.link(i, !shown.peers[i].linked);
+    }
+}
+
+static void show(lv_obj_t *obj, bool visible)
+{
+    if (visible) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void layout_links(void)
+{
+    if (!links) return;
+    const int w = landscape ? LONG : SHORT, h = landscape ? SHORT : LONG;
+    place(links_content, 0, 0, w, h);
+    place(link_name, MARGIN, 8, landscape ? 298 : 156, lv_font_get_line_height(&font_text_22));
+    if (landscape) {
+        place(link_button, 8, 40, 146, 96);
+        place(done_button, 160, 40, 146, 96);
+    } else {
+        place(link_button, 8, 40, 122, 150);
+        place(done_button, 8, 196, 122, 108);
+    }
+    place_level(link_bar, link_minus, link_plus);
+    update_links();
+}
+
+// Everything that depends on the products.
+static void update_links(void)
+{
+    if (!links) return;
+    int i = peer_in_view();
+    if (i < 0 && shown.peer_count && !shown.leader[0]) { // just opened, or it's gone
+        strcpy(link_jid, shown.peers[0].jid);
+        i = 0;
+    }
+    const peer_t *peer = i >= 0 ? &shown.peers[i] : NULL;
+    char buf[sizeof shown.leader + 8];
+    snprintf(buf, sizeof buf, "From %s", shown.leader);
+    set_text(link_name, shown.leader[0] ? buf : peer ? peer->name : "No other products found");
+
+    bool linked = shown.leader[0] || (peer && peer->linked);
+    show(link_button, shown.leader[0] || peer);
+    lv_obj_set_state(link_button, LV_STATE_CHECKED, linked); // in the accent color
+    lv_obj_t *label = lv_obj_get_child(link_button, 0);
+    set_text(label, linked ? "Unlink" : "Link");
+    lv_obj_set_style_text_color(label, linked ? lv_color_black() : WHITE, 0);
+
+    show(link_bar, peer);
+    show(link_minus, peer);
+    show(link_plus, peer);
+    bool known = peer && linked && peer->volume >= 0;
+    lv_obj_set_state(link_bar, LV_STATE_DISABLED, !known);
+    if (!vol.pressed && !vol.holding) lv_bar_set_value(link_bar, known ? peer->volume : 0, LV_ANIM_OFF);
+
+    // The large dot is the product in view; the linked ones have the accent color.
+    for (int d = 0; d < PEERS_MAX; d++) {
+        show(link_dots[d], peer && shown.peer_count > 1 && d < shown.peer_count);
+        if (d >= shown.peer_count) continue;
+        int size = d == i ? 10 : 6, along = SHORT / 2 - (shown.peer_count - 1) * 7 + d * 14 - size / 2;
+        int across = LONG - 7 - size / 2;
+        place(link_dots[d], landscape ? across : along, landscape ? along : across, size, size);
+        lv_obj_set_style_bg_color(link_dots[d], shown.peers[d].linked ? lv_color_hex(ACCENTS[accent])
+                                  : d == i ? WHITE : lv_color_hex(0x505050), 0);
+    }
+}
+
+static void slide_links(void *obj, int32_t offset)
+{
+    if (landscape) lv_obj_set_pos(obj, 0, offset);
+    else lv_obj_set_pos(obj, offset, 0);
+}
+
+static void turn_links(int by)
+{
+    int i = peer_in_view();
+    if (i < 0 || i + by < 0 || i + by >= shown.peer_count) return;
+    strcpy(link_jid, shown.peers[i + by].jid);
+    vol.holding = false; // that was the other one's volume
+    lv_obj_add_flag(volume_popup, LV_OBJ_FLAG_HIDDEN);
+    lv_bar_set_value(link_bar, LV_MAX(shown.peers[i + by].volume, 0), LV_ANIM_OFF);
+    update_links();
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, links_content);
+    lv_anim_set_exec_cb(&a, slide_links);
+    lv_anim_set_values(&a, by * SHORT, 0);
+    lv_anim_set_duration(&a, 200);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+}
+
+static lv_obj_t *word_button(lv_obj_t *parent, const char *word, lv_event_cb_t on_click)
+{
+    lv_obj_t *btn = button(parent, DARK, on_click, NULL);
+    lv_obj_t *label = text(btn, &font_text_22, WHITE);
+    lv_label_set_text(label, word);
+    lv_obj_center(label);
+    return btn;
+}
+
+static void open_links(void)
+{
+    close_links();
+    links = plain(lv_layer_top(), 0, 0, LV_PCT(100), LV_PCT(100));
+    lv_obj_add_flag(links, LV_OBJ_FLAG_CLICKABLE); // blocks the player underneath
+    lv_obj_set_style_bg_color(links, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(links, LV_OPA_COVER, 0);
+    links_content = plain(links, 0, 0, 0, 0);
+    lv_obj_remove_flag(links_content, LV_OBJ_FLAG_CLICKABLE);
+    link_name = scrolling_text(links_content, &font_text_22, WHITE);
+    link_button = word_button(links_content, "", on_link);
+    lv_obj_add_style(link_button, &accent_style, LV_STATE_CHECKED);
+    done_button = word_button(links_content, "Done", on_done);
+    build_level(links_content, &link_bar, &link_minus, &link_plus);
+    for (int i = 0; i < PEERS_MAX; i++) link_dots[i] = dot(links, WHITE);
+    lv_obj_add_flag(links_content, LV_OBJ_FLAG_EVENT_BUBBLE); // so that drags on the buttons get here
+    lv_obj_add_event_cb(links, on_touch, LV_EVENT_ALL, NULL);
+    link_jid[0] = '\0';
+    for (int i = shown.peer_count - 1; i >= 0; i--) // start with a linked one
+        if (shown.peers[i].linked) strcpy(link_jid, shown.peers[i].jid);
+    layout_links();
+    peers_asked = lv_tick_get();
+    act.find_peers(); // there may be news
 }
 
 void ui_show_setup(const char *ssid, const char *password)
@@ -948,6 +1113,7 @@ static void remove_invite(void)
 
 void ui_show_saver(void)
 {
+    close_links();
     remove_saver();
     remove_invite();
     dark = false;
@@ -968,6 +1134,7 @@ void ui_show_saver(void)
 
 void ui_show_dark(void)
 {
+    close_links();
     remove_saver();
     dark = true;
 }

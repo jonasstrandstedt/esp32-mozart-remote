@@ -11,6 +11,8 @@
 typedef struct {
     char name[48];
     char jid[72];        // its Beolink address
+    char address[16];    // IPv4
+    int volume;          // 0-100, or -1 = not known; only kept while linked
     bool linked;         // plays along (or is about to)
     bool waiting;        // to be linked once the music plays; set by main.c
 } peer_t;
